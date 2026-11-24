@@ -181,7 +181,7 @@ if STEPS.get("fs_convert_gii_vtk", False):
 
     FINAL_TARGETS.extend(
         expand(
-            f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.{WHITE}.vtk",
+            f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/surfaces/{{sub}}.{{side}}.white.vtk",
             test=TESTS,
             sub=SUBJECTS,
             side=SIDE,
@@ -190,7 +190,7 @@ if STEPS.get("fs_convert_gii_vtk", False):
 
     FINAL_TARGETS.extend(
         expand(
-            f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.{PIAL}.vtk",
+            f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/surfaces/{{sub}}.{{side}}.pial.vtk",
             test=TESTS,
             sub=SUBJECTS,
             side=SIDE,
@@ -203,7 +203,7 @@ if STEPS.get("compute_textures", False):
 
     FINAL_TARGETS.extend(
         expand(
-            f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.{WHITE}.DPF_star.gii",
+            f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/textures/{{sub}}.{{side}}.DPF_star.gii",
             test=TESTS,
             sub=SUBJECTS,
             side=SIDE,
@@ -212,7 +212,7 @@ if STEPS.get("compute_textures", False):
 
     FINAL_TARGETS.extend(
         expand(
-            f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.{WHITE}.mean_curv.gii",
+            f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/textures/{{sub}}.{{side}}.mean_curv.gii",
             test=TESTS,
             sub=SUBJECTS,
             side=SIDE,
@@ -223,8 +223,7 @@ if STEPS.get("compute_textures", False):
 # 3. SFG
 if STEPS.get("SFG", False):
     targets = expand(
-        f"{OUT}/{{test}}/{{sub}}/SFG/d{{sdist}}_l{{slen}}/"
-        f"{{sub}}.{{side}}.skeletons.gii",
+        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/SFG/d{{sdist}}_l{{slen}}/skeletons/{{sub}}.{{side}}.skeletons.gii",
         test=TESTS,
         sub=SUBJECTS,
         side=SIDE,
@@ -238,7 +237,7 @@ if STEPS.get("SFG", False):
 # 4. Trace
 if STEPS.get("trace", False):
     targets = expand(
-        f"{OUT}/{{test}}/{{sub}}/trace/{{sub}}.{{side}}.skeletons.gii",
+        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Trace/skeletons/{{sub}}.{{side}}.skeletons.gii",
         test=TESTS,
         sub=SUBJECTS,
         side=SIDE,
@@ -250,7 +249,7 @@ if STEPS.get("trace", False):
 # 5. Cachia
 if STEPS.get("cachia", False):
     targets = expand(
-        f"{OUT}/{{test}}/{{sub}}/cachia/{{sub}}.{{side}}.skeletons.gii",
+        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Cachia/skeletons/{{sub}}.{{side}}.skeletons.gii",
         test=TESTS,
         sub=SUBJECTS,
         side=SIDE,
@@ -262,7 +261,7 @@ if STEPS.get("cachia", False):
 # 6. Mindboggle
 if STEPS.get("mindboggle", False):
     targets = expand(
-        f"{OUT}/{{test}}/{{sub}}/mindboggle/{{sub}}.{{side}}.skeletons.gii",
+        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/skeletons/{{sub}}.{{side}}.skeletons.gii",
         test=TESTS,
         sub=SUBJECTS,
         side=SIDE,
@@ -274,143 +273,66 @@ if STEPS.get("mindboggle", False):
 # Paths of all skeleton methods
 # -----------------------------------------------------------------------------
 
-METHOD_PATHS = set()
-
-for target in SKELETON_TARGETS:
-    target_path = Path(target)
-
-    for test in TESTS:
-        for sub in SUBJECTS:
-            subject_dir = Path(OUT) / test / sub
-
-            try:
-                relative_method_path = target_path.relative_to(subject_dir).parent
-            except ValueError:
-                continue
-
-            METHOD_PATHS.add(relative_method_path.as_posix())
-
-METHOD_PATHS = sorted(METHOD_PATHS)
+METHOD_PATHS = []
+if STEPS.get("SFG", False):
+    METHOD_PATHS += [f"SFG/d{d}_l{l}" for d in SFG_SEUILS_DIST for l in SFG_SEUILS_LEN]
+if STEPS.get("trace", False):
+    METHOD_PATHS.append("Trace")
+if STEPS.get("cachia", False):
+    METHOD_PATHS.append("Cachia")
+if STEPS.get("mindboggle", False):
+    METHOD_PATHS.append("Mindboggle")
 
 print("Methods included in ISBI plots:", METHOD_PATHS)
 
 # 7. Projected labels + Hausdorff
 if STEPS.get("projected_labels", False):
-
-    # Matching tables
-    MATCHING_TARGETS = expand(
-        f"{OUT}/aggregated/{{sub}}/{{sub}}.{{side}}.matching.tsv",
-        sub=SUBJECTS,
-        side=SIDE,
-    )
-
-    FINAL_TARGETS.extend(MATCHING_TARGETS)
-
-    # Labeled skeletons
-    LABELED_TARGETS = [
-        target.replace(
-            ".skeletons.gii",
-            ".skeletons_labeled.gii",
-        )
-        for target in SKELETON_TARGETS
-    ]
-
-    FINAL_TARGETS.extend(LABELED_TARGETS)
-
-    # Hausdorff targets
-    HAUSDORFF_TARGETS = []
-
-    for target in SKELETON_TARGETS:
-
-        for test in TESTS:
-            for sub in SUBJECTS:
-
-                prefix = f"{OUT}/{test}/{sub}/"
-
-                if not target.startswith(prefix):
-                    continue
-
-                method_path = target[len(prefix):].rsplit("/", 1)[0]
-
-                for side in SIDE:
-
-                    HAUSDORFF_TARGETS.append(
-                        f"{OUT}/aggregated/{sub}/{method_path}/"
-                        f"{sub}.{side}.{SPHERETEMP}.hausdorff.tsv"
-                    )
-
-    FINAL_TARGETS.extend(sorted(set(HAUSDORFF_TARGETS)))
+    FINAL_TARGETS.extend(expand(
+        f"{OUT}/RAW/{{sub}}/matching/{{sub}}.{{side}}.matching.tsv",
+        sub=SUBJECTS, side=SIDE,
+    ))
+    FINAL_TARGETS.extend(expand(
+        f"{OUT}/RAW/{{sub}}/{{test}}/03_postprocessing/{{method_path}}/labels/{{sub}}.{{side}}.skeletons_labeled.gii",
+        sub=SUBJECTS, test=TESTS, side=SIDE, method_path=METHOD_PATHS,
+    ))
+    FINAL_TARGETS.extend(expand(
+        f"{OUT}/derivatives/subjects/{{sub}}/01_reproducibility/{{method_path}}/{{sub}}.{{side}}.hausdorff.tsv",
+        sub=SUBJECTS, side=SIDE, method_path=METHOD_PATHS,
+    ))
 
 if STEPS.get("plot_ISBI", False):
-
-    for test in TESTS:
-        for sub in SUBJECTS:
-            for side in SIDE:
-
-                plot_dir = Path(OUT) / "aggregated" / sub / "plots"
-
-                # Collective plots
-                FINAL_TARGETS.extend([
-                    str(plot_dir / f"{test}.{side}.dpf.html"),
-                    str(plot_dir / f"{test}.{side}.boundary.html"),
-                    str(
-                        plot_dir
-                        / test
-                        / f"{sub}.{side}.skeletons.html"
-                    ),
-                ])
-
-                # One individual plot for each method
-                for method_path in METHOD_PATHS:
-
-                    individual_plot = (
-                        Path(OUT)
-                        / "aggregated"
-                        / sub
-                        / method_path
-                        / "plots"
-                        / test
-                        / f"{sub}.{side}.skeletons.html"
-                    )
-
-                    FINAL_TARGETS.append(str(individual_plot))
+    base = f"{OUT}/derivatives/subjects/{{sub}}/03_plots/ISBI_2026"
+    FINAL_TARGETS.extend(expand(
+        [
+            f"{base}/common/{{test}}.{{sub}}.{{side}}.dpf.html",
+            f"{base}/common/{{test}}.{{sub}}.{{side}}.boundary.html",
+            f"{base}/common/{{test}}.{{sub}}.{{side}}.skeletons.html",
+        ],
+        sub=SUBJECTS, test=TESTS, side=SIDE,
+    ))
 
 if STEPS.get("stats_desc", False):
-    for test in TESTS:
-        for sub in SUBJECTS:
-            for side in SIDE:
-                for method_path in METHOD_PATHS:
-                    individual_tsv = (
-                        Path(OUT)
-                        / "aggregated"
-                        / sub
-                        / method_path
-                        / f"{test}.{sub}.{side}.stats_desc.tsv"
-                    )
-
-                    FINAL_TARGETS.append(str(individual_tsv))
-
-if STEPS.get("application", False):
-    for method_path in METHOD_PATHS:
-        for side in SIDE:
-            FINAL_TARGETS.append(
-                f"{OUT}/aggregated/{method_path}/plots/{side}.application.html"
-            )
+    FINAL_TARGETS.extend(expand(
+        f"{OUT}/derivatives/subjects/{{sub}}/02_statistics/{{method_path}}/{{test}}.{{sub}}.{{side}}.descriptive_statistics.tsv",
+        sub=SUBJECTS, test=TESTS, side=SIDE, method_path=METHOD_PATHS,
+    ))
 
 if STEPS.get("stats_app", False):
     FINAL_TARGETS.extend([
-        f"{OUT}/aggregated/stats/matching.tsv",
-        f"{OUT}/aggregated/stats/hausdorff.tsv",
-        f"{OUT}/aggregated/stats/descriptive.tsv",
-        f"{OUT}/aggregated/stats/figure_bassin_pop_both.svg",
-        f"{OUT}/aggregated/stats/d.jpeg",
-        f"{OUT}/aggregated/stats/c.jpeg",
-        f"{OUT}/aggregated/stats/test_friedman_comparaison_methodes.tsv",
-        f"{OUT}/aggregated/stats/tests_posthoc_wilcoxon_holm.tsv",
+        f"{OUT}/derivatives/group/01_statistics/matching.tsv",
+        f"{OUT}/derivatives/group/01_statistics/hausdorff.tsv",
+        f"{OUT}/derivatives/group/01_statistics/descriptive.tsv",
+        f"{OUT}/derivatives/group/02_plots/ISBI_2026/figure_bassin_pop_both.svg",
+        f"{OUT}/derivatives/group/02_plots/ISBI_2026/c.jpeg",
+        f"{OUT}/derivatives/group/01_statistics/test_friedman_comparaison_methodes.tsv",
+        f"{OUT}/derivatives/group/01_statistics/tests_posthoc_wilcoxon_holm.tsv",
+    ] + [
+        f"{OUT}/derivatives/subjects/{sub}/03_plots/ISBI_2026/common/{sub}.d.jpeg"
+        for sub in SUBJECTS
     ])
 
 if STEPS.get("stats_concordance", False):
-    FINAL_TARGETS.extend([f"{OUT}/aggregated/stats/tableau_methodes.tex"])
+    FINAL_TARGETS.extend([f"{OUT}/derivatives/group/01_statistics/tableau_methodes.tex"])
 
 # -----------------------------------------------------------------------------
 # Rule all
@@ -429,9 +351,9 @@ rule fs_convert_gii_vtk:
         white_gii=f"{DATA}/{RAW}/{{test}}/{{sub}}/{NATIVE}/{{sub}}.{{side}}.{WHITE}.surf.gii",
         pial_gii=f"{DATA}/{RAW}/{{test}}/{{sub}}/{NATIVE}/{{sub}}.{{side}}.{PIAL}.surf.gii"
     output:
-        white_vtk=f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.{WHITE}.vtk",
-        pial_vtk=f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.{PIAL}.vtk"
-    log: f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.convert_gii_vtk.log"
+        white_vtk=f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/surfaces/{{sub}}.{{side}}.white.vtk",
+        pial_vtk=f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/surfaces/{{sub}}.{{side}}.pial.vtk",
+    log: f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/surfaces/logs/{{sub}}.{{side}}.fs_convert_gii_vtk.log"
     singularity: CONTAINERS["mindboggle"]
     message :
         "preprocessing --> fs_convert_gii_vtk() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -448,12 +370,12 @@ rule compute_textures:
         white_gii=rules.fs_convert_gii_vtk.input.white_gii
 
     output:
-        dpf_white_gii=f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.{WHITE}.DPF_star.gii",
-        curv_white_gii=f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.{WHITE}.mean_curv.gii",
+        dpf_white_gii=f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/textures/{{sub}}.{{side}}.DPF_star.gii",
+        curv_white_gii=f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/textures/{{sub}}.{{side}}.mean_curv.gii",
 
     conda: ENVIRONMENTS["slam"]
 
-    log: f"{OUT}/{{test}}/{{sub}}/preproc/{{sub}}.{{side}}.compute_texture.log"
+    log: f"{OUT}/RAW/{{sub}}/{{test}}/01_preprocessing/textures/logs/{{sub}}.{{side}}.compute_textures.log"
 
     message :
         "preprocessing --> compute_textures() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -464,7 +386,7 @@ rule compute_textures:
 # =============================================================================
 # FUNDI EXTRACTION
 # =============================================================================
-# 0. Zoé_algo -----------------------------------------------------------------
+# 0. SFG -----------------------------------------------------------------
 rule SFG:
     input:
         white_gii = rules.fs_convert_gii_vtk.input.white_gii,
@@ -472,7 +394,7 @@ rule SFG:
         basins_white_gii = f"{DATA_TEST}/{{test}}_{{sub}}_{{side}}_{BASIN}.gii",
 
     output:
-        skeletons = f"{OUT}/{{test}}/{{sub}}/SFG/d{{sdist}}_l{{slen}}/{{sub}}.{{side}}.skeletons.gii",
+        skeletons = f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/SFG/d{{sdist}}_l{{slen}}/skeletons/{{sub}}.{{side}}.skeletons.gii",
 
     params:
         seuil_dist = lambda wc: float(wc.sdist),
@@ -480,13 +402,15 @@ rule SFG:
 
     conda: ENVIRONMENTS["slam"]
     
-    log: f"{OUT}/{{test}}/{{sub}}/SFG/d{{sdist}}_l{{slen}}/{{sub}}.{{side}}.SFG.log"
+    log:
+        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/SFG/d{{sdist}}_l{{slen}}/logs/{{sub}}.{{side}}.SFG.log"
+
+    benchmark:
+        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/SFG/d{{sdist}}_l{{slen}}/benchmarks/{{sub}}.{{side}}.SFG.benchmark.txt"
 
     message :
         "fundi extraction --> SFG() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
 
-    benchmark:
-        f"{OUT}/{{test}}/{{sub}}/SFG/d{{sdist}}_l{{slen}}/{{sub}}.{{side}}.SFG.benchmark.txt"
     script:
         "scripts/python/sfg.py"
 
@@ -501,13 +425,13 @@ rule cachia:
         dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
 
     output:
-        skeletons = f"{OUT}/{{test}}/{{sub}}/cachia/{{sub}}.{{side}}.skeletons.gii",
+        skeletons = f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Cachia/skeletons/{{sub}}.{{side}}.skeletons.gii",
 
     log:
-        f"{OUT}/{{test}}/{{sub}}/cachia/{{sub}}.{{side}}.cachia.log",
+        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Cachia/logs/{{sub}}.{{side}}.cachia.log",
     
     benchmark:
-        f"{OUT}/{{test}}/{{sub}}/cachia/{{sub}}.{{side}}.cachia.benchmark.txt"
+        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Cachia/benchmarks/{{sub}}.{{side}}.cachia.benchmark.txt"
     
     message :
         "fundi extraction --> Cachia() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -517,9 +441,9 @@ rule cachia:
 
     shell:
         r"""
-        mkdir -p {OUT}/{wildcards.test}/{wildcards.sub}/cachia/brainvisa
+        mkdir -p {OUT}/RAW/{{sub}}/{{test}}/02_extraction/Cachia/brainvisa
 
-        BRAINVISA_USER_DIR={OUT}/{wildcards.test}/{wildcards.sub}/cachia/brainvisa \
+        BRAINVISA_USER_DIR={OUT}/RAW/{wildcards.sub}/{wildcards.test}/02_extraction/Cachia/brainvisa \
         /casa/install/bin/bv_env \
             python -m brainvisa.axon.runprocess \
             --enabledb \
@@ -554,14 +478,12 @@ rule overlap_basins:
         thr_basins=THR_BASINS,
 
     output:
-        match_tsv=f"{OUT}/aggregated/{{sub}}/{{sub}}.{{side}}.matching.tsv",
-        basins_test_reg_gii=f"{OUT}/HCP_test/{{sub}}/postproc/{{sub}}.{{side}}.{SPHERETEMP}.{BASIN}.gii",
-        basins_retest_reg_gii=f"{OUT}/HCP_retest/{{sub}}/postproc/{{sub}}.{{side}}.{SPHERETEMP}.{BASIN}.gii",
+        match_tsv=f"{OUT}/RAW/{{sub}}/matching/{{sub}}.{{side}}.matching.tsv",
 
     conda: ENVIRONMENTS["slam"]
 
     log:
-        f"{OUT}/aggregated/{{sub}}/{{sub}}.{{side}}.overlap_basins.log"
+        f"{OUT}/RAW/{{sub}}/matching/logs/{{sub}}.{{side}}.overlap_basins.log"
 
     message :
         "postproc --> overlap_basins() (sub={wildcards.sub}, side={wildcards.side})"
@@ -574,16 +496,16 @@ rule projected_labels:
     input:
         sphere_reg_gii=f"{DATA}/{RAW}/{{test}}/{{sub}}/{REG}/{{sub}}.{{side}}.{SPHEREREG}.surf.gii",
         basins_gii=rules.SFG.input.basins_white_gii,
-        skeleton=f"{OUT}/{{test}}/{{sub}}/{{method_path}}/{{sub}}.{{side}}.skeletons.gii",
+        skeleton=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/{{method_path}}/skeletons/{{sub}}.{{side}}.skeletons.gii",
 
     output:
-        skeletons_labeled=f"{OUT}/{{test}}/{{sub}}/{{method_path}}/{{sub}}.{{side}}.skeletons_labeled.gii",
+        skeletons_labeled=f"{OUT}/RAW/{{sub}}/{{test}}/03_postprocessing/{{method_path}}/labels/{{sub}}.{{side}}.skeletons_labeled.gii",
 
     conda:
         ENVIRONMENTS["slam"]
 
     log:
-        f"{OUT}/{{test}}/{{sub}}/postproc/{{method_path}}/{{sub}}.{{side}}.projected_labels.log"
+        f"{OUT}/RAW/{{sub}}/{{test}}/03_postprocessing/{{method_path}}/logs/{{sub}}.{{side}}.projected_labels.log"
 
     message:
         "postproc --> projected_labels() (method={wildcards.method_path}, sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -597,18 +519,17 @@ rule hausdorff_dist:
         match_tsv=rules.overlap_basins.output.match_tsv,
         sphere_reg_gii_test=rules.overlap_basins.input.sphere_reg_test_gii,
         sphere_reg_gii_retest=rules.overlap_basins.input.sphere_reg_retest_gii,
-        skeletons_labeled_test=f"{OUT}/HCP_test/{{sub}}/{{method_path}}/{{sub}}.{{side}}.skeletons_labeled.gii",
-        skeletons_labeled_retest=f"{OUT}/HCP_retest/{{sub}}/{{method_path}}/{{sub}}.{{side}}.skeletons_labeled.gii",
-
+        skeletons_labeled_test=f"{OUT}/RAW/{{sub}}/HCP_test/03_postprocessing/{{method_path}}/labels/{{sub}}.{{side}}.skeletons_labeled.gii",
+        skeletons_labeled_retest=f"{OUT}/RAW/{{sub}}/HCP_retest/03_postprocessing/{{method_path}}/labels/{{sub}}.{{side}}.skeletons_labeled.gii",
     params:
         thr_basins=THR_BASINS,
 
     output:
-        results_tsv=f"{OUT}/aggregated/{{sub}}/{{method_path}}/{{sub}}.{{side}}.{SPHERETEMP}.hausdorff.tsv",
+        results_tsv=f"{OUT}/derivatives/subjects/{{sub}}/01_reproducibility/{{method_path}}/{{sub}}.{{side}}.hausdorff.tsv",
 
     conda: ENVIRONMENTS["slam"]
 
-    log: f"{OUT}/aggregated/{{sub}}/{{method_path}}/{{sub}}.{{side}}.hausdorff_dist.log"
+    log: f"{OUT}/derivatives/subjects/{{sub}}/01_reproducibility/{{method_path}}/logs/{{sub}}.{{side}}.hausdorff_dist.log"
 
     message:
         "postproc --> hausdorff_dist() (method={wildcards.method_path}, sub={wildcards.sub}, side={wildcards.side})"
@@ -624,7 +545,7 @@ rule plot_ISBI:
         dpf_white_gii=rules.compute_textures.output.dpf_white_gii,
         basins_white_gii=rules.SFG.input.basins_white_gii,
         skeletons_labeled=lambda wc: [
-            f"{OUT}/{wc.test}/{wc.sub}/{mp}/{wc.sub}.{wc.side}.skeletons_labeled.gii"
+            f"{OUT}/RAW/{wc.sub}/{wc.test}/03_postprocessing/{mp}/labels/{wc.sub}.{wc.side}.skeletons_labeled.gii"
             for mp in METHOD_PATHS
         ],
 
@@ -633,19 +554,19 @@ rule plot_ISBI:
         method_names=METHOD_PATHS,
 
     output:
-        dpf_plot=f"{OUT}/aggregated/{{sub}}/plots/{{test}}.{{side}}.dpf.html",
-        boundary_plot=f"{OUT}/aggregated/{{sub}}/plots/{{test}}.{{side}}.boundary.html",
-        skeletons_plot=f"{OUT}/aggregated/{{sub}}/plots/{{test}}/{{sub}}.{{side}}.skeletons.html",
+        dpf_plot=f"{OUT}/derivatives/subjects/{{sub}}/03_plots/ISBI_2026/common/{{test}}.{{sub}}.{{side}}.dpf.html",
+        boundary_plot=f"{OUT}/derivatives/subjects/{{sub}}/03_plots/ISBI_2026/common/{{test}}.{{sub}}.{{side}}.boundary.html",
+        skeletons_plot=f"{OUT}/derivatives/subjects/{{sub}}/03_plots/ISBI_2026/common/{{test}}.{{sub}}.{{side}}.skeletons.html",
         individual_plots=[
-            f"{OUT}/aggregated/{{sub}}/{method_path}/plots/{{test}}/{{sub}}.{{side}}.skeletons.html"
+            f"{OUT}/derivatives/subjects/{{sub}}/03_plots/ISBI_2026/{method_path}/{{test}}.{{sub}}.{{side}}.skeletons.html"
             for method_path in METHOD_PATHS
-        ],
+        ]
 
     conda:
         ENVIRONMENTS["slam"]
 
     log:
-        f"{OUT}/aggregated/{{sub}}/plots/{{test}}.{{side}}.plot_ISBI.log"
+        f"{OUT}/derivatives/subjects/{{sub}}/03_plots/ISBI_2026/common/logs/{{test}}.{{sub}}.{{side}}.plot_ISBI.log"
 
     message:
         "postproc --> plot_ISBI() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -661,11 +582,11 @@ rule stats_desc:
         dpf_white_gii=rules.compute_textures.output.dpf_white_gii,
 
     output:
-        results_tsv=f"{OUT}/aggregated/{{sub}}/{{method_path}}/{{test}}.{{sub}}.{{side}}.stats_desc.tsv",
+        results_tsv=f"{OUT}/derivatives/subjects/{{sub}}/02_statistics/{{method_path}}/{{test}}.{{sub}}.{{side}}.descriptive_statistics.tsv",
 
     conda: ENVIRONMENTS["slam"]
 
-    log: f"{OUT}/aggregated/{{sub}}/{{method_path}}/{{test}}.{{sub}}.{{side}}.stats_desc.log"
+    log: f"{OUT}/derivatives/subjects/{{sub}}/02_statistics/{{method_path}}/logs/{{test}}.{{sub}}.{{side}}.descriptive_statistics.log"
 
     message:
         "postproc --> stats_desc() (method={wildcards.method_path}, sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -687,7 +608,7 @@ rule application:
             for sub in SUBJECTS
         ],
         stats=lambda wc: [
-            f"{OUT}/aggregated/{sub}/{wc.method_path}/{test}.{sub}.{wc.side}.stats_desc.tsv"
+            f"{OUT}/derivatives/subjects/{sub}/02_statistics/{wc.method_path}/{test}.{sub}.{wc.side}.descriptive_statistics.tsv"
             for test in TESTS
             for sub in SUBJECTS
         ],
@@ -697,25 +618,26 @@ rule application:
             for sub in SUBJECTS
         ],
         sphere_template_gii=lambda wc: f"{ATLAS}.{wc.side}.{SPHERETEMP}.surf.gii",
-        white_template_gii=lambda wc: f"{ATLAS}.{wc.side}.{WHITETEMP}.surf.gii"
-
-    conda:
-        ENVIRONMENTS["slam"]
+        white_template_gii=lambda wc: f"{ATLAS}.{wc.side}.{WHITETEMP}.surf.gii",
 
     output:
-        individual_plots=[
-            f"{OUT}/aggregated/{sub}/{{method_path}}/plots/{test}.{sub}.{{side}}.application.html"
-            for test in TESTS
-            for sub in SUBJECTS
-        ],
-
-        pop_plot=f"{OUT}/aggregated/{{method_path}}/plots/{{side}}.application.html"
+        # Ordre = product(TESTS, SUBJECTS), identique à la double boucle du script
+        individual_plots=expand(
+            f"{OUT}/derivatives/subjects/{{sub}}/03_plots/ISBI_2026/{{{{method_path}}}}/{{test}}.{{sub}}.{{{{side}}}}.application.html",
+            test=TESTS,
+            sub=SUBJECTS,
+        ),
+        pop_plot=f"{OUT}/derivatives/group/02_plots/ISBI_2026/{{method_path}}/{{side}}.application.html",
 
     params:
         subjects=SUBJECTS,
-        tests=TESTS
+        tests=TESTS,
 
-    log: f"{OUT}/aggregated/{{method_path}}/plots/{{side}}.application.log"
+    log:
+        f"{OUT}/derivatives/group/02_plots/ISBI_2026/{{method_path}}/logs/{{side}}.application.log"
+
+    conda:
+        ENVIRONMENTS["slam"]
 
     message: "postproc --> application() (method={wildcards.method_path}, side={wildcards.side})"
 
@@ -726,36 +648,35 @@ rule application:
 rule stats_application:
     input:
         match_tsv=[
-            f"{OUT}/aggregated/{sub}/{sub}.{side}.matching.tsv"
+            f"{OUT}/RAW/{sub}/matching/{sub}.{side}.matching.tsv"
             for sub in SUBJECTS
             for side in SIDE
         ],
         hausdorff_tsv=[
-            f"{OUT}/aggregated/{sub}/{method_path}/{sub}.{side}.{SPHERETEMP}.hausdorff.tsv"
+            f"{OUT}/derivatives/subjects/{sub}/01_reproducibility/{method_path}/{sub}.{side}.hausdorff.tsv"
             for sub in SUBJECTS
             for side in SIDE
             for method_path in METHOD_PATHS
         ],
         desc_tsv=[
-            f"{OUT}/aggregated/{sub}/{method_path}/{test}.{sub}.{side}.stats_desc.tsv"
+            f"{OUT}/derivatives/subjects/{sub}/02_statistics/{method_path}/{test}.{sub}.{side}.descriptive_statistics.tsv"
             for sub in SUBJECTS
             for side in SIDE
             for method_path in METHOD_PATHS
             for test in TESTS
         ],
     output:
-        matching=f"{OUT}/aggregated/stats/matching.tsv",
-        hausdorff=f"{OUT}/aggregated/stats/hausdorff.tsv",
-        desc=f"{OUT}/aggregated/stats/descriptive.tsv",
-        figure_bassin_pop_both=f"{OUT}/aggregated/stats/figure_bassin_pop_both.svg",
-        #figure_single=f"{OUT}/aggregated/stats/d.jpeg",
+        matching=f"{OUT}/derivatives/group/01_statistics/matching.tsv",
+        hausdorff=f"{OUT}/derivatives/group/01_statistics/hausdorff.tsv",
+        desc=f"{OUT}/derivatives/group/01_statistics/descriptive.tsv",
+        figure_bassin_pop_both=f"{OUT}/derivatives/group/02_plots/ISBI_2026/figure_bassin_pop_both.svg",
         figure_single=[
-            f"{OUT}/aggregated/{sub}/plots/{sub}.d.jpeg"
+            f"{OUT}/derivatives/subjects/{sub}/03_plots/ISBI_2026/common/{sub}.d.jpeg"
             for sub in SUBJECTS
         ],
-        figure_population=f"{OUT}/aggregated/stats/c.jpeg",
-        friedman=f"{OUT}/aggregated/stats/test_friedman_comparaison_methodes.tsv",
-        posthoc=f"{OUT}/aggregated/stats/tests_posthoc_wilcoxon_holm.tsv",
+        figure_population=f"{OUT}/derivatives/group/02_plots/ISBI_2026/c.jpeg",
+        friedman=f"{OUT}/derivatives/group/01_statistics/test_friedman_comparaison_methodes.tsv",
+        posthoc=f"{OUT}/derivatives/group/01_statistics/tests_posthoc_wilcoxon_holm.tsv",
 
     singularity:
         CONTAINERS["r"]
@@ -765,7 +686,7 @@ rule stats_application:
         subjects=SUBJECTS,
 
     log:
-        f"{OUT}/aggregated/stats/stats_repro_figures.log",
+        f"{OUT}/derivatives/group/01_statistics/logs/stats_repro_figures.log",
 
     message:
         "postproc --> stats_repro_figures()"
@@ -781,13 +702,13 @@ rule stats_concordance:
         desc=rules.stats_application.output.desc,
 
     output:
-        tab=f"{OUT}/aggregated/stats/tableau_methodes.tex",
+        tab=f"{OUT}/derivatives/group/01_statistics/tableau_methodes.tex",
 
     singularity:
         CONTAINERS["r"]
 
     log:
-        f"{OUT}/aggregated/stats/stats_repro_table.log",
+        f"{OUT}/derivatives/group/01_statistics/logs/stats_repro_table.log",
 
     message:
         "postproc --> stats_repro_table()"

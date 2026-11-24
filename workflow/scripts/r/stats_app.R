@@ -331,6 +331,48 @@ scatter_with_annotations <- function(df, layout, facet_layer,
         theme_perso
 }
 
+#' Write placeholder Friedman / post-hoc TSVs when the tests cannot be run.
+#' Both files are still produced so that Snakemake finds its outputs.
+write_skipped_tests <- function(reason, n_subjects, methods_cmp) {
+    cat("WARNING:", reason, "\n")
+    cat("Friedman and Wilcoxon tests skipped.\n")
+
+    write_tsv(
+        tibble(
+            test = "Friedman",
+            n_subjects = n_subjects,
+            n_methods = length(methods_cmp),
+            methods = paste(methods_cmp, collapse = ";"),
+            statistic = NA_real_,
+            df = NA_real_,
+            p_value = NA_real_,
+            note = reason
+        ),
+        output$friedman
+    )
+
+    pairs <- if (length(methods_cmp) >= 2) {
+        combn(methods_cmp, 2, simplify = FALSE)
+    } else {
+        list(c(NA_character_, NA_character_))
+    }
+
+    write_tsv(
+        map_dfr(pairs, function(pair) {
+            tibble(
+                method_1 = pair[1],
+                method_2 = pair[2],
+                n_subjects = n_subjects,
+                wilcox_V = NA_real_,
+                p_value = NA_real_,
+                p_holm = NA_real_,
+                note = reason
+            )
+        }),
+        output$posthoc
+    )
+}
+
 # Plot constants
 STEP_ANNOT <- 0.09   # vertical spacing between annotations
 PAD_ANNOT  <- 0.04   # gap between data and first annotation
@@ -629,74 +671,94 @@ r_subject <- df_all_basins %>%
 
 print(r_subject)
 
-if (nrow(r_subject) == 0) {
-    stop(
-        "No valid subject-level correlations could be calculated. ",
-        "Check the number of basins and the variability of the data."
-    )
-}
-
 methods_comparison <- methods[methods %in% unique(as.character(r_subject$method))]
 cat("Methods compared:", paste(methods_comparison, collapse = ", "), "\n")
 
-if (length(methods_comparison) < 2) {
-    stop("At least two methods with valid subject-level correlations ",
-         "are required for the Friedman test.")
-}
+skip_reason <- NULL
+r_wide <- NULL
 
-# Paired data: one row per subject, one column per method
-r_wide <- r_subject %>%
-    mutate(method = as.character(method), subject = as.character(subject)) %>%
-    select(subject, method, r) %>%
-    pivot_wider(names_from = method, values_from = r) %>%
-    drop_na(all_of(methods_comparison))
+if (nrow(r_subject) == 0) {
+    skip_reason <- paste(
+        "No valid subject-level correlations could be calculated",
+        "(check the number of basins and the variability of the data)."
+    )
+} else if (length(methods_comparison) < 2) {
+    skip_reason <- paste(
+        "At least two methods with valid subject-level correlations",
+        "are required."
+    )
+} else {
+    # Paired data: one row per subject, one column per method
+    r_wide <- r_subject %>%
+        mutate(method = as.character(method), subject = as.character(subject)) %>%
+        select(subject, method, r) %>%
+        pivot_wider(names_from = method, values_from = r) %>%
+        drop_na(all_of(methods_comparison))
 
-cat("Subjects with complete data:", nrow(r_wide), "\n")
+    cat("Subjects with complete data:", nrow(r_wide), "\n")
 
-if (nrow(r_wide) < 2) {
-    stop("The Friedman and paired Wilcoxon tests require at least two ",
-         "subjects with valid correlations for every compared method. ",
-         "Currently available: ", nrow(r_wide), " complete subject(s).")
-}
-
-# Friedman test
-friedman_result <- friedman.test(
-    as.matrix(r_wide[, methods_comparison, drop = FALSE])
-)
-print(friedman_result)
-
-write_tsv(
-    tibble(
-        test = "Friedman",
-        n_subjects = nrow(r_wide),
-        n_methods = length(methods_comparison),
-        methods = paste(methods_comparison, collapse = ";"),
-        statistic = unname(friedman_result$statistic),
-        df = unname(friedman_result$parameter),
-        p_value = friedman_result$p.value
-    ),
-    output$friedman
-)
-
-# Pairwise Wilcoxon signed-rank tests, Holm correction
-posthoc <- combn(methods_comparison, 2, simplify = FALSE) %>%
-    map_dfr(function(pair) {
-        wt <- wilcox.test(
-            r_wide[[pair[1]]], r_wide[[pair[2]]],
-            paired = TRUE, exact = FALSE
+    if (nrow(r_wide) < 2) {
+        skip_reason <- sprintf(
+            "Friedman and paired Wilcoxon tests require at least 2 subjects with valid correlations for every method (available: %d).",
+            nrow(r_wide)
         )
+    } else if (nrow(r_wide) < 6) {
+        cat("WARNING: only", nrow(r_wide), "subjects; the tests have very low power",
+            "(a paired Wilcoxon cannot reach p < 0.05 with fewer than 6 subjects).\n")
+    }
+}
+
+if (!is.null(skip_reason)) {
+
+    write_skipped_tests(
+        reason = skip_reason,
+        n_subjects = if (is.null(r_wide)) 0L else nrow(r_wide),
+        methods_cmp = methods_comparison
+    )
+
+} else {
+
+    # Friedman test
+    friedman_result <- friedman.test(
+        as.matrix(r_wide[, methods_comparison, drop = FALSE])
+    )
+    print(friedman_result)
+
+    write_tsv(
         tibble(
-            method_1 = pair[1],
-            method_2 = pair[2],
+            test = "Friedman",
             n_subjects = nrow(r_wide),
-            wilcox_V = unname(wt$statistic),
-            p_value = wt$p.value
-        )
-    }) %>%
-    mutate(p_holm = p.adjust(p_value, method = "holm"))
+            n_methods = length(methods_comparison),
+            methods = paste(methods_comparison, collapse = ";"),
+            statistic = unname(friedman_result$statistic),
+            df = unname(friedman_result$parameter),
+            p_value = friedman_result$p.value,
+            note = NA_character_
+        ),
+        output$friedman
+    )
 
-print(posthoc)
-write_tsv(posthoc, output$posthoc)
+    # Pairwise Wilcoxon signed-rank tests, Holm correction
+    posthoc <- combn(methods_comparison, 2, simplify = FALSE) %>%
+        map_dfr(function(pair) {
+            wt <- wilcox.test(
+                r_wide[[pair[1]]], r_wide[[pair[2]]],
+                paired = TRUE, exact = FALSE
+            )
+            tibble(
+                method_1 = pair[1],
+                method_2 = pair[2],
+                n_subjects = nrow(r_wide),
+                wilcox_V = unname(wt$statistic),
+                p_value = wt$p.value
+            )
+        }) %>%
+        mutate(p_holm = p.adjust(p_value, method = "holm"),
+               note = NA_character_)
+
+    print(posthoc)
+    write_tsv(posthoc, output$posthoc)
+}
 
 # ------------------------------------------------------------
 # 7. Close logs

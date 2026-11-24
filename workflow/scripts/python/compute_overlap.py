@@ -371,15 +371,15 @@ basins_retest_reg_tex = stex.TextureND(
     darray=basins_retest_reg
 )
 
-sio.write_texture(
-    basins_test_reg_tex,
-    snakemake.output.basins_test_reg_gii,
-)
+# sio.write_texture(
+#     basins_test_reg_tex,
+#     snakemake.output.basins_test_reg_gii,
+# )
 
-sio.write_texture(
-    basins_retest_reg_tex,
-    snakemake.output.basins_retest_reg_gii,
-)
+# sio.write_texture(
+#     basins_retest_reg_tex,
+#     snakemake.output.basins_retest_reg_gii,
+# )
 
 
 # ------------------------------------------------------------

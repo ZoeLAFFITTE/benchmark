@@ -9,6 +9,7 @@ import plotly.graph_objects as go
 from collections import Counter
 import potpourri3d as pp3d
 from scipy.spatial import cKDTree
+from utils import utils
 
 import pandas as pd
 import numpy as np
@@ -1115,6 +1116,7 @@ if __name__ == "__main__":
         )
         skeleton = np.where(stex_front != 0)[0]
 
+
         print("\n" + "-" * 50)
         print("ALGO PRINCIPAL : dijkstra")
         print("-" * 50)
@@ -1189,6 +1191,82 @@ if __name__ == "__main__":
     print("\n" + "-" * 50)
     print("FIN: Sauvegarde des textures")
     print("-" * 50)
+
+    ## PLOTS
+
+    # # Retrieve the borders of the original basins
+    # boundary_tex = utils.get_border_mask(
+    #     white_mesh.faces,
+    #     basins,
+    # ).astype(int)
+
+    # # Create a categorical texture for basin boundaries
+    # dpf_borders = np.zeros(len(dpfstar_reversed), dtype=int)
+    # dpf_borders[boundary_tex == 1] = 1
+
+    # # Generate border visualization
+    # fig_borders = splt.plot_mesh(
+    #     {
+    #         "vertices": white_mesh.vertices,
+    #         "faces": white_mesh.faces,
+    #     },
+    #     {
+    #         "values": dpf_borders,
+    #         "mode": "vertex",
+    #         "cmin": 0,
+    #         "cmax": 1,
+    #     },
+    #     {
+    #         "template": None,
+    #         "colorscale": [
+    #             [0.0, "white"],
+    #             [0.5, "white"],
+    #             [0.5, "red"],
+    #             [1.0, "red"],
+    #         ],
+    #     },
+    #     caption=False,
+    # )
+
+    # # Add mesh edges
+    # edge_vertices = white_mesh.vertices[white_mesh.edges_unique]
+    # coords = np.full((len(edge_vertices), 3, 3), np.nan)
+    # coords[:, :2, :] = edge_vertices
+
+    # fig_borders.add_trace(
+    #     go.Scatter3d(
+    #         x=coords[:, :, 0].ravel(),
+    #         y=coords[:, :, 1].ravel(),
+    #         z=coords[:, :, 2].ravel(),
+    #         mode="lines",
+    #         line={
+    #             "color": "black",
+    #             "width": 1,
+    #         },
+    #         showlegend=False,
+    #     )
+    # )
+
+    # # Add corrected basin borders as green markers
+    # border_vertices = np.flatnonzero(all_borders)
+    # border_coords = white_mesh.vertices[border_vertices]
+
+    # fig_borders.add_trace(
+    #     go.Scatter3d(
+    #         x=border_coords[:, 0],
+    #         y=border_coords[:, 1],
+    #         z=border_coords[:, 2],
+    #         mode="markers",
+    #         marker={
+    #             "size": 5,
+    #             "color": "green",
+    #         },
+    #         name="Corrected basin borders",
+    #         showlegend=True,
+    #     )
+    # )
+
+    #fig_borders.write_html(snakemake.output.border_plot)
 
     sio.write_texture(stex.TextureND(darray=all_skeletons), snakemake.output.skeletons)
     # sio.write_texture(stex.TextureND(darray=all_borders), snakemake.output.borders)

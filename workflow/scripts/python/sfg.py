@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 from collections import Counter
 import potpourri3d as pp3d
 from scipy.spatial import cKDTree
-from utils import utils
+import utils
 
 import pandas as pd
 import numpy as np

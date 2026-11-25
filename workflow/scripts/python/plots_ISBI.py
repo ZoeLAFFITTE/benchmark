@@ -10,7 +10,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import slam.io as sio
 import slam.plot as splt
-from utils import utils
+import utils
 
 
 def create_base_figure(mesh, values, cmin=None, cmax=None):

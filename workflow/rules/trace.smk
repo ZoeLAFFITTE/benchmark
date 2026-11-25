@@ -3,22 +3,25 @@ rule trace:
         white_vtk=rules.fs_convert_gii_vtk.output.white_vtk,
 
     output:
-        skeletons=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Trace/skeletons/{{sub}}.{{side}}.scurve.bary",
+        skeletons=TRACE.extraction.trace_bary,
 
-    log: f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Trace/logs/{{sub}}.{{side}}.trace.log",
+    log: TRACE.logs.extraction.trace,
+
+    benchmark: TRACE.benchmarks.extraction.trace,
 
     params:
-        output_prefix=lambda wc: f"{OUT}/RAW/{wc.sub}/{wc.test}/02_extraction/Trace/skeletons/{wc.sub}.{wc.side}"
-
-    singularity: CONTAINERS["trace"]
-
-    message :
-        "fundi extraction --> Trace() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
-
-    benchmark:
-        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Trace/benchmarks/{{sub}}.{{side}}.trace.benchmark.txt"
+        output_prefix=lambda wc: (
+            f"{TRACE.skeletons_dir.format(sub=wc.sub, test=wc.test)}/{wc.sub}.{wc.side}"
+        ),
 
     threads: 5
+
+    singularity:
+        CONTAINERS["trace"]
+
+    message:
+        "fundi extraction --> Trace() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
     shell:
         """
         time CurveExtraction \
@@ -36,13 +39,12 @@ rule trace_convert_scalar_gii:
         skeletons=rules.trace.output.skeletons,
 
     output:
-        skeletons=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Trace/skeletons/{{sub}}.{{side}}.skeletons.gii",
+        skeletons=TRACE.extraction.skeleton,
+    
+    log: TRACE.logs.extraction.trace_convert,
 
     conda: 
         ENVIRONMENTS["slam"]
-
-    log:
-        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Trace/logs/{{sub}}.{{side}}.trace_convert_scalar_gii.log",
 
     message:
         "postproc --> Trace/trace_convert_scalar_gii() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})",

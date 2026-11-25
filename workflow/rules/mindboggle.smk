@@ -1,17 +1,17 @@
-## 1. Mean curvature ----------------------------------------------------------
+# 1. Mean curvature ----------------------------------------------------------
 rule mindboggle_compute_mean_curvature:
     input:
         pial_vtk=rules.fs_convert_gii_vtk.output.pial_vtk,
-    output:
-        curv_pial_vtk=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/curvature/{{sub}}.{{side}}.pial.mean_curv.vtk",
-    singularity:
-        CONTAINERS["mindboggle"],
-    
-    log:f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/logs/{{sub}}.{{side}}.compute_mean_curvature.log",
 
-    benchmark:
-        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/benchmarks/{{sub}}.{{side}}.compute_mean_curvature.benchmark.txt"
+    output:
+        curv_pial_vtk=MINDBOGGLE.extraction.mindboggle.curvature_vtk,
     
+    log: MINDBOGGLE.logs.extraction.mb_curvature,
+
+    benchmark: MINDBOGGLE.benchmarks.extraction.mb_curvature
+    
+    singularity: CONTAINERS["mindboggle"],
+
     message :
         "preprocessing --> Mindboggle/compute_mean_curvature() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
 
@@ -26,21 +26,19 @@ rule mindboggle_compute_mean_curvature:
         """
 
 
-## 2. Travel depth ------------------------------------------------------------
+# 2. Travel depth ------------------------------------------------------------
 rule mindboggle_compute_travel_depth:
     input:
         pial_vtk=rules.fs_convert_gii_vtk.output.pial_vtk
 
     output:
-        depth_pial_vtk=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/depth/{{sub}}.{{side}}.pial.depth.vtk"
-
-    singularity:
-        CONTAINERS["mindboggle"]
+        depth_pial_vtk=MINDBOGGLE.extraction.mindboggle.depth_vtk
     
-    log: f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/logs/{{sub}}.{{side}}.compute_travel_depth.log"
+    log: MINDBOGGLE.logs.extraction.mb_travel_depth
 
-    benchmark:
-        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/benchmarks/{{sub}}.{{side}}.compute_travel_depth.benchmark.txt"
+    benchmark: MINDBOGGLE.benchmarks.extraction.mb_travel_depth
+
+    singularity: CONTAINERS["mindboggle"]
     
     message :
         "preprocessing --> Mindboggle/compute_travel_depth() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -53,25 +51,22 @@ rule mindboggle_compute_travel_depth:
             2>&1 | tee {log}
         """
 
-## 3. Rescal depth ------------------------------------------------------------
+# 3. Rescal depth ------------------------------------------------------------
 rule mindboggle_compute_rescale_depth:
     input:
         depth_pial_vtk=rules.mindboggle_compute_travel_depth.output.depth_pial_vtk
 
     output:
-        depth_pial_vtk_res=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/depth/{{sub}}.{{side}}.pial.depth_rescaled.vtk"
+        depth_pial_vtk_res=MINDBOGGLE.extraction.mindboggle.depth_rescaled_vtk
     
     params:
-        output_prefix=lambda wc:
-            f"{OUT}/RAW/{wc.sub}/{wc.test}/02_extraction/Mindboggle/depth/{wc.sub}.{wc.side}.pial.depth_rescaled"
-
-    singularity:
-        CONTAINERS["mindboggle"]
+        output_prefix=lambda wc: MINDBOGGLE.extraction.mindboggle.depth_rescaled_vtk.format(**wc).removesuffix(".vtk")
     
-    log: f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/logs/{{sub}}.{{side}}.compute_rescale_depth.log"
+    log: MINDBOGGLE.logs.extraction.mb_rescale_depth
 
-    benchmark:
-        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/benchmarks/{{sub}}.{{side}}.compute_rescale_depth.benchmark.txt"
+    benchmark: MINDBOGGLE.benchmarks.extraction.mb_rescale_depth
+
+    singularity: CONTAINERS["mindboggle"]
     
     message :
         "preprocessing --> Mindboggle/compute_rescale_depth() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -85,7 +80,7 @@ rule mindboggle_compute_rescale_depth:
             2>&1 | tee {log}
         """
 
-## 4. Depth depth threshold ---------------------------------------------------
+# 4. Depth depth threshold ---------------------------------------------------
 rule mindboggle_compute_fundi:
     input:
         curv_pial_vtk=rules.mindboggle_compute_mean_curvature.output.curv_pial_vtk,
@@ -93,16 +88,14 @@ rule mindboggle_compute_fundi:
         depth_pial_vtk_res=rules.mindboggle_compute_rescale_depth.output.depth_pial_vtk_res,
     
     output:
-        folds_pial_vtk=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/folds/{{sub}}.{{side}}.pial.folds.vtk",
-        skeletons_vtk=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/skeletons/{{sub}}.{{side}}.skeletons.vtk",
-    
-    singularity:
-        CONTAINERS["mindboggle"]
-    
-    log: f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/logs/{{sub}}.{{side}}.compute_fundi.log"
+        folds_pial_vtk=MINDBOGGLE.extraction.mindboggle.folds_vtk,
+        skeletons_vtk=MINDBOGGLE.extraction.mindboggle.skeletons_vtk,
 
-    benchmark:
-        f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/benchmarks/{{sub}}.{{side}}.compute_fundi.benchmark.txt"
+    log: MINDBOGGLE.logs.extraction.mb_fundi
+
+    benchmark: MINDBOGGLE.benchmarks.extraction.mb_fundi
+    
+    singularity: CONTAINERS["mindboggle"]
     
     message :
         "fundi extraction --> Mindboggle() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
@@ -131,15 +124,15 @@ rule mindboggle_convert_gii:
         skeletons_vtk=rules.mindboggle_compute_fundi.output.skeletons_vtk,
 
     output:
-        curv_pial_gii=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/curvature/{{sub}}.{{side}}.pial.mean_curv.gii",
-        depth_pial_gii=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/depth/{{sub}}.{{side}}.pial.depth.gii",
-        depth_pial_gii_res=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/depth/{{sub}}.{{side}}.pial.depth_rescaled.gii",
-        folds_pial_gii=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/folds/{{sub}}.{{side}}.pial.folds.gii",
-        skeletons=f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/skeletons/{{sub}}.{{side}}.skeletons.gii",
+        curv_pial_gii=MINDBOGGLE.extraction.mindboggle.curvature_gii,
+        depth_pial_gii=MINDBOGGLE.extraction.mindboggle.depth_gii,
+        depth_pial_gii_res=MINDBOGGLE.extraction.mindboggle.depth_rescaled_gii,
+        folds_pial_gii=MINDBOGGLE.extraction.mindboggle.folds_gii,
+        skeletons=MINDBOGGLE.extraction.skeleton,
+    
+    log: MINDBOGGLE.logs.extraction.mb_convert_gii
 
     conda: ENVIRONMENTS["slam"]
-
-    log: f"{OUT}/RAW/{{sub}}/{{test}}/02_extraction/Mindboggle/logs/{{sub}}.{{side}}.convert_gii.log"
 
     message :
         "postproc--> Mindboggle/convert_gii() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"

@@ -146,6 +146,13 @@ sys.stderr = sys.stdout = open(snakemake.log[0], "w")
 subject = snakemake.wildcards.sub
 side = snakemake.wildcards.side
 
+# Sessions et noms de colonnes dérivés de la config (plus rien en dur)
+session_test = snakemake.params.session_test
+session_retest = snakemake.params.session_retest
+
+col_test = f"label_{session_test}"
+col_retest = f"label_{session_retest}"
+
 # Input paths
 basins_test_path = snakemake.input.basins_test_gii
 basins_retest_path = snakemake.input.basins_retest_gii
@@ -231,58 +238,30 @@ print("Number of retest basins:", len(np.unique(basins_retest_reg)))
 # ============================================================
 # 6. Create matching DataFrame
 # ============================================================
-
 df_matches = pd.DataFrame.from_dict(
     matches,
     orient="index",
-    columns=[
-        "label_HCP_retest",
-        "overlap",
-        "second_overlap",
-    ],
+    columns=[col_retest, "overlap", "second_overlap"],
 )
 
-df_matches.index.name = "label_HCP_test"
+df_matches.index.name = col_test
 
-# Add subject and side metadata
 df_matches = (
     df_matches
     .reset_index()
-    .assign(
-        subject=subject,
-        side=side,
-    )
+    .assign(subject=subject, side=side)
 )
 
-# Organize columns
 df_matches = df_matches[
-    [
-        "subject",
-        "side",
-        "label_HCP_test",
-        "label_HCP_retest",
-        "overlap",
-        "second_overlap",
-    ]
+    ["subject", "side", col_test, col_retest, "overlap", "second_overlap"]
 ]
 
-# Ensure correct data types
-df_matches["label_HCP_test"] = df_matches[
-    "label_HCP_test"
-].astype(int)
-
-df_matches["label_HCP_retest"] = df_matches[
-    "label_HCP_retest"
-].astype(int)
-
-df_matches["overlap"] = df_matches[
-    "overlap"
-].astype(float)
-
-df_matches["second_overlap"] = df_matches[
-    "second_overlap"
-].astype(float)
-
+df_matches = df_matches.astype({
+    col_test: int,
+    col_retest: int,
+    "overlap": float,
+    "second_overlap": float,
+})
 
 # ------------------------------------------------------------
 # 6.1. Export matching TSV
@@ -308,14 +287,8 @@ df_reproducible = df_matches[
     df_matches["overlap"] >= threshold
 ].copy()
 
-filtered_test_basins = df_reproducible[
-    "label_HCP_test"
-].to_numpy(dtype=int)
-
-filtered_retest_basins = df_reproducible[
-    "label_HCP_retest"
-].to_numpy(dtype=int)
-
+filtered_test_basins = df_reproducible[col_test].to_numpy(dtype=int)
+filtered_retest_basins = df_reproducible[col_retest].to_numpy(dtype=int)
 print("\nReproducibility threshold:", threshold)
 
 print("Test basins:", filtered_test_basins)
@@ -341,8 +314,8 @@ basins_retest_overlap = np.zeros(
 
 for _, row in df_matches.iterrows():
 
-    label_test = int(row["label_HCP_test"])
-    label_retest = int(row["label_HCP_retest"])
+    label_test = int(row[col_test])
+    label_retest = int(row[col_retest])
     overlap = float(row["overlap"])
 
     # Assign overlap to all vertices of the corresponding basin

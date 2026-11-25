@@ -10,7 +10,7 @@ import pandas as pd
 import slam.io as sio
 import slam.plot as splt
 import slam.remeshing as srem
-from utils import utils
+import utils
 
 
 if __name__ == "__main__":

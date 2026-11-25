@@ -13,6 +13,18 @@ import slam.io as sio
 from itertools import combinations
 from scipy.spatial import cKDTree
 import sys
+import re
+
+def parse_method_path(method_path):
+    """
+    'SFG/d0.15_l0.1' -> ('SFG', 0.15, 0.1)
+    'Trace'          -> ('Trace', nan, nan)
+    """
+    family = method_path.split("/")[0]
+    match = re.search(r"d(\d+\.\d+)_l(\d+\.\d+)", method_path)
+    if match:
+        return family, float(match.group(1)), float(match.group(2))
+    return family, np.nan, np.nan
 
 
 # def hausdorff_distance(set_sense, set_antisense, metric="euclidean"):
@@ -110,39 +122,22 @@ def compute_sulci_hausdorff(
     df_overlap,
     subject_id,
     side,
+    session_test,
+    session_retest,
 ):
     """
-    Compute bidirectional distances for fundi within reproducible basins
-    between test and retest surfaces.
-
-    Parameters
-    ----------
-    test_texture : numpy.ndarray
-        Sulcal labels on the test surface.
-    retest_texture : numpy.ndarray
-        Sulcal labels on the retest surface.
-    mesh_test : trimesh.Trimesh
-        Spherical registration mesh of the test surface.
-    mesh_retest : trimesh.Trimesh
-        Spherical registration mesh of the retest surface.
-    df_overlap : pandas.DataFrame
-        DataFrame containing the pairs of reproducible test and retest basin
-        labels.
-    subject_id : str
-        Subject identifier.
-    side : str
-        Hemisphere.
-
-    Returns
-    -------
-    pandas.DataFrame
-        Test-retest distances for each reproducible basin pair.
+    (docstring inchangée, ajouter :)
+    session_test, session_retest : str
+        Session names, used to build the column names (label_<session>, n_<session>).
     """
+
+    col_test = f"label_{session_test}"
+    col_retest = f"label_{session_retest}"
 
     results = []
 
     for label_test, label_retest in df_overlap[
-        ["label_HCP_test", "label_HCP_retest"]
+        [col_test, col_retest]
     ].itertuples(index=False, name=None):
 
         test_mask = test_texture == label_test
@@ -163,10 +158,10 @@ def compute_sulci_hausdorff(
             {
                 "subject": subject_id,
                 "side": side,
-                "label_HCP_test": int(label_test),
-                "label_HCP_retest": int(label_retest),
-                "n_HCP_test": int(test_mask.sum()),
-                "n_HCP_retest": int(retest_mask.sum()),
+                col_test: int(label_test),
+                col_retest: int(label_retest),
+                f"n_{session_test}": int(test_mask.sum()),
+                f"n_{session_retest}": int(retest_mask.sum()),
                 "hausdorff": hausdorff,
                 "mean_nn": mean_nn,
                 "p95_nn": p95_nn,
@@ -219,12 +214,12 @@ def compute_intermethod_hausdorff(
 
 sys.stderr = sys.stdout = open(snakemake.log[0], "w")
 
-# Load basin matching table
-df_matches = pd.read_csv(
-    snakemake.input.match_tsv,
-    sep="\t",
-)
+# Sessions (dérivées de la config, plus rien en dur)
+session_test = snakemake.params.session_test
+session_retest = snakemake.params.session_retest
 
+# Load basin matching table
+df_matches = pd.read_csv(snakemake.input.match_tsv, sep="\t")
 df_matches["overlap"] = df_matches["overlap"].astype(float)
 
 df_reproducible = df_matches[
@@ -232,13 +227,8 @@ df_reproducible = df_matches[
 ]
 
 # Load spherical registration meshes
-sphere_reg_test = sio.load_mesh(
-    snakemake.input.sphere_reg_gii_test
-)
-
-sphere_reg_retest = sio.load_mesh(
-    snakemake.input.sphere_reg_gii_retest
-)
+sphere_reg_test = sio.load_mesh(snakemake.input.sphere_reg_test_gii)
+sphere_reg_retest = sio.load_mesh(snakemake.input.sphere_reg_retest_gii)
 
 # Load labeled sulcal skeletons
 texture_test = sio.load_texture(
@@ -262,23 +252,30 @@ results = compute_sulci_hausdorff(
     df_reproducible,
     subject,
     side,
+    session_test,
+    session_retest,
 )
 
-# Method name (first directory of method_path)
-method = snakemake.wildcards.method_path.split("/")[0]
+# Méthode : famille, chemin complet et seuils (NaN hors SFG)
+method_path = snakemake.wildcards.method_path
+family, sdist, slen = parse_method_path(method_path)
 
-# Add method column
-results["method"] = method
+results["method"] = family
+results["method_path"] = method_path
+results["sdist"] = sdist
+results["slen"] = slen
 
-# Save results
 RESULT_COLS = [
     "subject",
     "side",
     "method",
-    "label_HCP_test",
-    "label_HCP_retest",
-    "n_HCP_test",
-    "n_HCP_retest",
+    "method_path",
+    "sdist",
+    "slen",
+    f"label_{session_test}",
+    f"label_{session_retest}",
+    f"n_{session_test}",
+    f"n_{session_retest}",
     "hausdorff",
     "mean_nn",
     "p95_nn",

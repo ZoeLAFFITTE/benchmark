@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import slam.io as sio
 import networkx as nx
-from utils import utils
+import utils
 
 def compute_gyrification_index(mesh):
     """

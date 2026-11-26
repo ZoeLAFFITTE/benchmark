@@ -1024,7 +1024,6 @@ if __name__ == "__main__":
 
     #voisnage
     neigh = white_mesh.vertex_neighbors
-    # stats_rows = []
 
     # ------------------------------------------------------------------
     # ALGORITHME PRINCIPAL
@@ -1098,9 +1097,6 @@ if __name__ == "__main__":
         # Bassin entièrement érodé par prune_frozen_borders : on l'ignore
         if len(new_indices_fold) == 0:
             print(f"⚠️ Bassin {label} vide après suppression des sommets gelés : ignoré.")
-            # stats_rows.append(
-            #     basin_stats(label, np.array([], dtype=int), None, None, dpfstar_reversed)
-            # )
             print(f"FIN BASIN: {label} (bassin vide)")
             continue
 
@@ -1134,9 +1130,6 @@ if __name__ == "__main__":
             if pit is not None:
                 all_pits.append(int(pit))       # all_paths[pit] = 100 à la fin
             print(f"FIN BASIN: {label} (cas dégénéré)")
-            # stats_rows.append(
-            #     basin_stats(label, skeleton, None, pit_expected, dpfstar_reversed)
-            # )
             continue
 
         probability_map = probability_paths(white_mesh, paths)
@@ -1167,10 +1160,6 @@ if __name__ == "__main__":
         print("-" * 50)
         all_skeletons[list(pruned_graph.nodes)] = True
 
-        # stats_rows.append(
-        #     basin_stats(label, skeleton, pruned_graph, pit_expected, dpfstar_reversed)
-        # )
-
         # Accumulation des résultats de ce basin (les basins sont disjoints)
         mask = probability_map > 0
         global_probability[mask] = probability_map[mask]
@@ -1191,6 +1180,8 @@ if __name__ == "__main__":
     print("\n" + "-" * 50)
     print("FIN: Sauvegarde des textures")
     print("-" * 50)
+
+
 
     ## PLOTS
 
@@ -1272,9 +1263,6 @@ if __name__ == "__main__":
     # sio.write_texture(stex.TextureND(darray=all_borders), snakemake.output.borders)
     # sio.write_texture(stex.TextureND(darray=all_basins), snakemake.output.basins)
     # sio.write_texture(stex.TextureND(darray=all_paths), snakemake.output.proba)
-
-    # df_stats = pd.DataFrame(stats_rows)
-    # df_stats.to_csv(snakemake.output.stats, sep="\t", index=False)
 
     # # ------------------------------------------------------------------
     # # Figure : tous les basins

@@ -196,6 +196,32 @@ rule compute_textures:
 # FUNDI EXTRACTION
 # =============================================================================
 # 0. SFG -----------------------------------------------------------------
+# rule SFG:
+#     input:
+#         white_gii = INPUTS.white_gii,
+#         dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
+#         basins_white_gii = INPUTS.basins_gii,
+
+#     output:
+#         skeletons = SFG.extraction.skeleton,
+
+#     params:
+#         seuil_dist = lambda wc: float(wc.sdist),
+#         seuil_len = lambda wc: float(wc.slen),
+    
+#     log: SFG.logs.extraction.sfg
+
+#     benchmark: SFG.benchmarks.extraction.sfg
+
+#     conda: ENVIRONMENTS["slam"]
+
+#     message :
+#         "fundi extraction --> SFG() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
+#     script:
+#         "scripts/python/sfg.py"
+
+# 0. SFG -----------------------------------------------------------------
 rule SFG:
     input:
         white_gii = INPUTS.white_gii,
@@ -219,7 +245,7 @@ rule SFG:
         "fundi extraction --> SFG() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
 
     script:
-        "scripts/python/sfg.py"
+        "scripts/python/sfg_copy.py"
 
 
 #1. Cachia -------------------------------------------------------------------
@@ -231,20 +257,23 @@ rule cachia:
     output:
         skeletons = CACHIA.extraction.skeleton,
 
-    log: CACHIA.logs.extraction.cachia
-    
-    benchmark: CACHIA.benchmarks.extraction.cachia
+    log:
+        CACHIA.logs.extraction.cachia
 
-    singularity: CONTAINERS["brainvisa"]
-    
-    message :
+    benchmark:
+        CACHIA.benchmarks.extraction.cachia
+
+    singularity:
+        CONTAINERS["brainvisa"]
+
+    message:
         "fundi extraction --> Cachia() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
 
     shell:
         r"""
-        mkdir -p {CACHIA.brainvisa}
+        mkdir -p {CACHIA.brainvisa}/{wildcards.sub}/{wildcards.side}/{wildcards.test}
 
-        BRAINVISA_USER_DIR={CACHIA.brainvisa} \
+        BRAINVISA_USER_DIR={CACHIA.brainvisa}/{wildcards.sub}/{wildcards.side}/{wildcards.test} \
         /casa/install/bin/bv_env \
             python -m brainvisa.axon.runprocess \
             --enabledb \

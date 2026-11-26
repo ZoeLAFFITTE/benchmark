@@ -231,8 +231,8 @@ if __name__ == "__main__":
         # 7. Skeleton visualizations
         print("Generating skeleton visualizations...")
 
-        #colors = px.colors.qualitative.Dark24
-        colors = ["red", "yellow", "blue", "green"]
+        #colors
+        method_colors = snakemake.params.method_colors
 
         fig_all = create_base_figure(
             white,
@@ -246,10 +246,10 @@ if __name__ == "__main__":
         skeleton_paths = snakemake.input.skeletons_labeled
         individual_out_files = snakemake.output.individual_plots
 
-        for i, (method, skeleton_path, out_file) in enumerate(
-            zip(method_names, skeleton_paths, individual_out_files)
+        for method, skeleton_path, out_file in zip(
+            method_names, skeleton_paths, individual_out_files
         ):
-            color = colors[i % len(colors)]
+            color = method_colors[method]
 
             print(f"Processing method: {method}")
             print(f"  -> Path: {skeleton_path}")

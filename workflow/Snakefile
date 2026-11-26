@@ -1,117 +1,58 @@
-import sys
-import yaml
 import re
-
+import sys
 from pathlib import Path
 from snakemake.io import glob_wildcards
 
-# Répertoire contenant le Snakefile
-WORKFLOW_DIR = Path(workflow.basedir)
-
-# Module paths.py
-UTILS_DIR = WORKFLOW_DIR / "scripts" / "python" / "utils"
-sys.path.insert(0, str(UTILS_DIR))
-
-from paths import build_paths
-
-
-# =============================================================================
-# UTILITY FUNCTIONS
-# =============================================================================
-def generate_range(param):
-    start = param["start"]
-    stop = param["stop"]
-    step = param["step"]
-
-    if step <= 0:
-        raise ValueError("step must be strictly positive")
-
-    if stop < start:
-        raise ValueError("stop must be >= start")
-
-    n = round((stop - start) / step)
-
-    if abs(start + n * step - stop) > 1e-9:
-        raise ValueError("The range must be divisible by step")
-
-    return [
-        f"{start + i * step:.2f}"
-        for i in range(n + 1)
-    ]
-
-
-def get_parameter_values(parameters):
-    values = {}
-
-    for name, param in parameters.items():
-        if isinstance(param, dict) and {"start", "stop", "step"} <= param.keys():
-            values[name] = generate_range(param)
-        else:
-            values[name] = param
-
-    return values
-
-
-def select_data(key, available):
-    requested = SELECTION.get(key, "all")
-
-    if requested == "all":
-        return available
-
-    if isinstance(requested, int):
-        return available[:requested]
-
-    return requested
-
-
-def labeled_skeletons(wildcards):
-    """Labels test et retest pour une méthode, dérivés d'un seul gabarit."""
-    template = COMMON.postprocessing.labels
-    common = dict(sub=wildcards.sub, side=wildcards.side,
-                  method_path=wildcards.method_path)
-    return {
-        "skeletons_labeled_test": template.format(test=SESSION_TEST, **common),
-        "skeletons_labeled_retest": template.format(test=SESSION_RETEST, **common),
-    }
-
-def method_regex(template):
-    """'SFG/d{sdist}_l{slen}' -> regex ; les autres méthodes restent littérales."""
-    parts = re.split(r"\{(?:sdist|slen)\}", template)
-    return r"\d+\.\d+".join(re.escape(p) for p in parts)
-
-# =============================================================================
-# CONFIGURATION
-# =============================================================================
-
-# Dossiers du workflow
+# imports locaux
 WORKFLOW_DIR = Path(workflow.basedir)
 CONFIG_DIR = WORKFLOW_DIR.parent / "config"
 
-# Configuration principale
-configfile: "../config/config.yaml"
+UTILS_DIR = WORKFLOW_DIR / "scripts" / "python" / "utils"
+sys.path.insert(0, str(UTILS_DIR))
 
-# Chargement des chemins
-with open(CONFIG_DIR / "paths.yaml") as f:
-    paths_config = yaml.safe_load(f)
-
-# Chargement de la configuration de l'expérience
-with open(CONFIG_DIR / "benchmark.yaml") as f:
-    xp_config = yaml.safe_load(f)
-
-# Fusion des configurations
-config.update(paths_config)
-config.update(xp_config)
+from paths import param_values, select, build_paths
 
 
 # =============================================================================
-# INITIALISATION DES CHEMINS
+# CONFIG
+# =============================================================================
+configfile: "../config/config.yaml"
+configfile: "../config/paths.yaml"
+
+# Config d'expérience : fournie en ligne de commande
+#   snakemake --config experiment_config="../config/benchmark.yaml" ...
+if "experiment_config" not in config:
+    raise ValueError(
+        'Missing experiment config. Use: --config experiment_config="path/to/experiment.yaml"'
+    )
+configfile: config["experiment_config"]
+
+STEPS = config["steps"]
+EXP = config["experiment"]
+SELECTION = config.get("selection", {})
+PARAMETERS = config.get("parameters", {})
+
+OUTPUT_ROOT = Path(config["output_dir"])
+THR_BASINS = config["thr_basins"]
+CONTAINERS = config["containers"]
+ENVIRONMENTS = {
+    name: str((CONFIG_DIR / path).resolve())
+    for name, path in config["environments"].items()
+}
+
+SESSION_TEST = config["sessions"]["test"]
+SESSION_RETEST = config["sessions"]["retest"]
+
+
+# =============================================================================
+# CHEMINS
 # =============================================================================
 PATHS = build_paths(config)
 INPUTS = PATHS.inputs
 OUT = PATHS.root
 COMMON = PATHS.common
 
-# Chemins de sortie par méthode
+# Chemins de sortie par méthode (utilisés dans les règles et rules/*.smk)
 SFG = PATHS.methods.sfg
 TRACE = PATHS.methods.trace
 CACHIA = PATHS.methods.cachia
@@ -119,61 +60,53 @@ MINDBOGGLE = PATHS.methods.mindboggle
 
 
 # =============================================================================
-# CONFIGURATION GLOBALE
+# DONNÉES DISPONIBLES ET SÉLECTION
 # =============================================================================
-STEPS = config["steps"]
-EXP = config["experiment"]
-
-PARAMETERS = config.get("parameters", {})
-SELECTION = config.get("selection", {})
-
-OUTPUT_ROOT = Path(config["output_dir"])
-THR_BASINS = config["thr_basins"]
-
-ENVIRONMENTS = {
-    name: str((CONFIG_DIR / path).resolve())
-    for name, path in config["environments"].items()
-}
-
-CONTAINERS = config["containers"]
-
-SFG_PARAMS = get_parameter_values(PARAMETERS.get("SFG", {}))
-SFG_SEUILS_DIST = SFG_PARAMS.get("seuil_dist", ["0.125"])
-SFG_SEUILS_LEN = SFG_PARAMS.get("seuil_len", ["0.05"])
-
-
 AVAILABLE_TESTS, AVAILABLE_SUBJECTS, AVAILABLE_SIDES = glob_wildcards(INPUTS.basins_gii)
-AVAILABLE_TESTS = sorted(set(AVAILABLE_TESTS))
-AVAILABLE_SUBJECTS = sorted(set(AVAILABLE_SUBJECTS))
-AVAILABLE_SIDES = sorted(set(AVAILABLE_SIDES))
 
+TESTS = select(SELECTION.get("tests", "all"), sorted(set(AVAILABLE_TESTS)))
+SUBJECTS = select(SELECTION.get("subjects", "all"), sorted(set(AVAILABLE_SUBJECTS)))
+SIDE = select(SELECTION.get("sides", "all"), sorted(set(AVAILABLE_SIDES)))
 
-TESTS = select_data("tests", AVAILABLE_TESTS)
-SUBJECTS = select_data("subjects", AVAILABLE_SUBJECTS)
-SIDE = select_data("sides", AVAILABLE_SIDES)
-SESSION_TEST = config["sessions"]["test"]
-SESSION_RETEST = config["sessions"]["retest"]
-
-if STEPS.get("projected_labels", False):
+if any(STEPS.get(s, False) for s in ("overlap_basins", "projected_labels", "hausdorff_dist")):
     missing = {SESSION_TEST, SESSION_RETEST} - set(TESTS)
     if missing:
         raise ValueError(
             f"Reproducibility needs both sessions, missing in selection: {sorted(missing)}"
         )
 
+ACTIVE = [k for k in config["methods"] if STEPS.get(k, False)]
 
-METHOD_REGEX = "|".join(method_regex(t) for t in config["methods"].values())
+METHOD_PARAMS = {
+    k: {name: param_values(v) for name, v in PARAMETERS.get(k, {}).items()}
+    for k in ACTIVE
+}
+
+for k in ACTIVE:
+    needed = set(re.findall(r"\{(\w+)\}", config["methods"][k]))
+    absent = needed - set(METHOD_PARAMS[k])
+    if absent:
+        raise ValueError(f"benchmark.yaml: parameters.{k} lacks {sorted(absent)}")
+    if k not in config["colors"]:
+        raise ValueError(f"benchmark.yaml: no colour for method '{k}' (colors:)")
+
+# expand("SFG/d{sdist}_l{slen}", sdist=[...], slen=[...]) ; expand("Trace") -> ["Trace"]
+METHOD_PATHS_BY_KEY = {k: expand(config["methods"][k], **METHOD_PARAMS[k]) for k in ACTIVE}
+METHOD_PATHS = [p for paths in METHOD_PATHS_BY_KEY.values() for p in paths]
+METHOD_COLORS = {
+    p: config["colors"][k] for k, paths in METHOD_PATHS_BY_KEY.items() for p in paths
+}
 
 print("Selected tests:", TESTS)
 print("Selected subjects:", SUBJECTS)
 print("Selected hemispheres:", SIDE)
-print("Selected methods:", METHOD_REGEX)
+print("Methods:", METHOD_PATHS)
+print("Method colors:", METHOD_COLORS)
 
 
 # =============================================================================
 # CONTRAINTES DES WILDCARDS
 # =============================================================================
-
 wildcard_constraints:
     seuil = r"\d+\.\d+",
     sdist = r"\d+\.\d+",
@@ -181,244 +114,36 @@ wildcard_constraints:
     test = "|".join(TESTS),
     side = "|".join(SIDE),
     sub = r"[^/_.]+",
-    method_path = METHOD_REGEX,
+    method_path = "|".join(map(re.escape, METHOD_PATHS)),
 
 
 # =============================================================================
-# CIBLES FINALES
+# CIBLES FINALES : déduites des sorties des règles
+#   `steps:` -> nom de règle (sauf les clés de méthodes, déjà traitées plus haut)
 # =============================================================================
+WILDCARD_VALUES = dict(test=TESTS, sub=SUBJECTS, side=SIDE, method_path=METHOD_PATHS)
+RULE_STEPS = [s for s, on in STEPS.items() if on and s not in config["methods"]]
 
-FINAL_TARGETS = []
-SKELETON_TARGETS = []
+def final_targets(wildcards=None):
+    # Squelettes de toutes les méthodes actives
+    targets = expand(COMMON.extraction.skeleton, **WILDCARD_VALUES)
 
-
-# 1. GIFTI -> VTK
-if STEPS.get("fs_convert_gii_vtk", False):
-    FINAL_TARGETS.extend(
-        expand(
-            TRACE.preprocessing.white_vtk,
-            test=TESTS,
-            sub=SUBJECTS,
-            side=SIDE,
-        )
-    )
-    FINAL_TARGETS.extend(
-        expand(
-            TRACE.preprocessing.pial_vtk,
-            test=TESTS,
-            sub=SUBJECTS,
-            side=SIDE,
-        )
-    )
-
-# 2. COMPUTE TEXTURES
-if STEPS.get("compute_textures", False):
-    FINAL_TARGETS.extend(
-        expand(
-            TRACE.preprocessing.dpf,
-            test=TESTS,
-            sub=SUBJECTS,
-            side=SIDE,
-        )
-    )
-    FINAL_TARGETS.extend(
-        expand(
-            TRACE.preprocessing.mean_curv,
-            test=TESTS,
-            sub=SUBJECTS,
-            side=SIDE,
-        )
-    )
-
-# 3. SFG
-if STEPS.get("SFG", False):
-    targets = expand(
-        SFG.extraction.skeleton,
-        test=TESTS,
-        sub=SUBJECTS,
-        side=SIDE,
-        sdist=SFG_SEUILS_DIST,
-        slen=SFG_SEUILS_LEN,
-    )
-    SKELETON_TARGETS.extend(targets)
-    FINAL_TARGETS.extend(targets)
-
-# 4. TRACE
-if STEPS.get("trace", False):
-    targets = expand(
-        TRACE.extraction.skeleton,
-        test=TESTS,
-        sub=SUBJECTS,
-        side=SIDE,
-    )
-    SKELETON_TARGETS.extend(targets)
-    FINAL_TARGETS.extend(targets)
-
-# 5. CACHIA
-if STEPS.get("cachia", False):
-    targets = expand(
-        CACHIA.extraction.skeleton,
-        test=TESTS,
-        sub=SUBJECTS,
-        side=SIDE,
-    )
-    SKELETON_TARGETS.extend(targets)
-    FINAL_TARGETS.extend(targets)
-
-# 6. MINDBOGGLE
-if STEPS.get("mindboggle", False):
-    targets = expand(
-        MINDBOGGLE.extraction.skeleton,
-        test=TESTS,
-        sub=SUBJECTS,
-        side=SIDE,
-    )
-    SKELETON_TARGETS.extend(targets)
-    FINAL_TARGETS.extend(targets)
-
-
-# MÉTHODES ACTIVES
-
-METHOD_PATHS = []
-if STEPS.get("SFG", False):
-    METHOD_PATHS += [
-        f"SFG/d{d}_l{l}"
-        for d in SFG_SEUILS_DIST
-        for l in SFG_SEUILS_LEN
-    ]
-
-if STEPS.get("trace", False):
-    METHOD_PATHS.append("Trace")
-
-if STEPS.get("cachia", False):
-    METHOD_PATHS.append("Cachia")
-
-if STEPS.get("mindboggle", False):
-    METHOD_PATHS.append("Mindboggle")
-
-print("Methods:", METHOD_PATHS)
-
-
-# 7. POST-PROCESSING + REPRODUCIBILITY
-if STEPS.get("projected_labels", False):
-    FINAL_TARGETS.extend(
-        expand(COMMON.postprocessing.matching, sub=SUBJECTS, side=SIDE)
-    )
-    FINAL_TARGETS.extend(
-        expand(
-            COMMON.postprocessing.labels,
-            sub=SUBJECTS, test=TESTS, side=SIDE, method_path=METHOD_PATHS,
-        )
-    )
-    FINAL_TARGETS.extend(
-        expand(
-            COMMON.reproducibility.hausdorff,
-            sub=SUBJECTS, side=SIDE, method_path=METHOD_PATHS,
-        )
-    )
-
-# 8. FIGURES ISBI
-if STEPS.get("plot_ISBI", False):
-
-    FINAL_TARGETS.extend(
-        expand(
-            [
-                TRACE.plots.subject_common.dpf,
-                TRACE.plots.subject_common.boundary,
-                TRACE.plots.subject_common.skeletons,
-            ],
-            sub=SUBJECTS,
-            test=TESTS,
-            side=SIDE,
-        )
-    )
-
-# 9. STATISTIQUES DESCRIPTIVES
-if STEPS.get("stats_desc", False):
-
-    ACTIVE_METHODS = []
-
-    if STEPS.get("SFG", False):
-        ACTIVE_METHODS.append(
-            (SFG, {
-                "sdist": SFG_SEUILS_DIST,
-                "slen": SFG_SEUILS_LEN,
-            })
-        )
-
-    if STEPS.get("trace", False):
-        ACTIVE_METHODS.append((TRACE, {}))
-
-    if STEPS.get("cachia", False):
-        ACTIVE_METHODS.append((CACHIA, {}))
-
-    if STEPS.get("mindboggle", False):
-        ACTIVE_METHODS.append((MINDBOGGLE, {}))
-
-    for method_paths, method_params in ACTIVE_METHODS:
-
-        FINAL_TARGETS.extend(
-            expand(
-                method_paths.statistics.subject.descriptive,
-                sub=SUBJECTS,
-                test=TESTS,
-                side=SIDE,
-                **method_params,
+    # Sorties de chaque règle activée (expand ignore les wildcards absents du motif)
+    for step in RULE_STEPS:
+        try:
+            outputs = list(getattr(rules, step).output)
+        except AttributeError:
+            raise ValueError(
+                f"benchmark.yaml: steps.{step} is neither a method nor a rule name"
             )
-        )
+        targets += expand(outputs, **WILDCARD_VALUES)
 
-# 12. APPLICATION --------------------------------------------------------------
-if STEPS.get("application", False):
+    return targets
 
-    FINAL_TARGETS.extend(
-        expand(
-            COMMON.plots.subject_method.application,
-            test=TESTS,
-            sub=SUBJECTS,
-            side=SIDE,
-            method_path=METHOD_PATHS,
-        )
-    )
 
-    FINAL_TARGETS.extend(
-        expand(
-            COMMON.plots.group.application,
-            side=SIDE,
-            method_path=METHOD_PATHS,
-        )
-    )
-
-# 10. STATISTIQUES ET FIGURES DE GROUPE
-if STEPS.get("stats_app", False):
-
-    FINAL_TARGETS.extend([
-        TRACE.statistics.group.matching,
-        TRACE.statistics.group.hausdorff,
-        TRACE.statistics.group.descriptive,
-        TRACE.statistics.group.friedman,
-        TRACE.statistics.group.posthoc,
-        TRACE.plots.group.basin,
-        TRACE.plots.group.population,
-    ])
-
-    FINAL_TARGETS.extend(
-        expand(
-            TRACE.plots.subject_common.figure,
-            sub=SUBJECTS,
-        )
-    )
-
-# 11. STATISTIQUES DE CONCORDANCE
-if STEPS.get("stats_concordance", False):
-
-    FINAL_TARGETS.append(
-        TRACE.statistics.group.table_tex
-    )
-
-# RULE ALL
 rule all:
     input:
-        FINAL_TARGETS
+        final_targets
 
 
 # =============================================================================
@@ -597,7 +322,8 @@ rule projected_labels:
 # 3. Hausdorff (toutes méthodes) ----------------------------------------------
 rule hausdorff_dist:
     input:
-        unpack(labeled_skeletons),
+        skeletons_labeled_test=PATHS.sessions.test.postprocessing.labels,
+        skeletons_labeled_retest=PATHS.sessions.retest.postprocessing.labels,
         match_tsv=rules.overlap_basins.output.match_tsv,
         sphere_reg_test_gii=INPUTS.overlap_basins.sphere_reg_test_gii,
         sphere_reg_retest_gii=INPUTS.overlap_basins.sphere_reg_retest_gii,
@@ -650,6 +376,7 @@ rule plot_ISBI:
 
     params:
         thr_basins=THR_BASINS,
+        method_colors=METHOD_COLORS,
         method_names=METHOD_PATHS,
         session_test=SESSION_TEST,
         session_retest=SESSION_RETEST,
@@ -742,11 +469,9 @@ rule application:
         tests=TESTS,
         method_names=METHOD_PATHS,
 
-    log:
-        COMMON.logs.plots.application
+    log: COMMON.logs.plots.application
 
-    conda:
-        ENVIRONMENTS["slam"]
+    conda: ENVIRONMENTS["slam"]
 
     message:
         "postproc --> application() (method={wildcards.method_path}, side={wildcards.side})"
@@ -755,76 +480,77 @@ rule application:
         "scripts/python/application.py"
 
 
-# rule stats_application:
-#     input:
-#         match_tsv=[
-#             f"{OUT}/RAW/{sub}/matching/{sub}.{side}.matching.tsv"
-#             for sub in SUBJECTS
-#             for side in SIDE
-#         ],
-#         hausdorff_tsv=[
-#             f"{OUT}/derivatives/subjects/{sub}/01_reproducibility/{method_path}/{sub}.{side}.hausdorff.tsv"
-#             for sub in SUBJECTS
-#             for side in SIDE
-#             for method_path in METHOD_PATHS
-#         ],
-#         desc_tsv=[
-#             f"{OUT}/derivatives/subjects/{sub}/02_statistics/{method_path}/{test}.{sub}.{side}.descriptive_statistics.tsv"
-#             for sub in SUBJECTS
-#             for side in SIDE
-#             for method_path in METHOD_PATHS
-#             for test in TESTS
-#         ],
-#     output:
-#         matching=f"{OUT}/derivatives/group/01_statistics/matching.tsv",
-#         hausdorff=f"{OUT}/derivatives/group/01_statistics/hausdorff.tsv",
-#         desc=f"{OUT}/derivatives/group/01_statistics/descriptive.tsv",
-#         figure_bassin_pop_both=f"{OUT}/derivatives/group/02_plots/ISBI_2026/figure_bassin_pop_both.svg",
-#         figure_single=[
-#             f"{OUT}/derivatives/subjects/{sub}/03_plots/ISBI_2026/common/{sub}.d.jpeg"
-#             for sub in SUBJECTS
-#         ],
-#         figure_population=f"{OUT}/derivatives/group/02_plots/ISBI_2026/c.jpeg",
-#         friedman=f"{OUT}/derivatives/group/01_statistics/test_friedman_comparaison_methodes.tsv",
-#         posthoc=f"{OUT}/derivatives/group/01_statistics/tests_posthoc_wilcoxon_holm.tsv",
+# 4. Stats + figures de groupe ------------------------------------------------
+rule stats_application:
+    input:
+        match_tsv=expand(
+            COMMON.postprocessing.matching,
+            sub=SUBJECTS, side=SIDE,
+        ),
+        hausdorff_tsv=expand(
+            COMMON.reproducibility.hausdorff,
+            sub=SUBJECTS, side=SIDE, method_path=METHOD_PATHS,
+        ),
+        desc_tsv=expand(
+            COMMON.statistics.subject.descriptive,
+            sub=SUBJECTS, side=SIDE, test=TESTS, method_path=METHOD_PATHS,
+        ),
 
-#     singularity:
-#         CONTAINERS["r"]
+    output:
+        matching=COMMON.statistics.group.matching,
+        hausdorff=COMMON.statistics.group.hausdorff,
+        desc=COMMON.statistics.group.descriptive,
+        friedman=COMMON.statistics.group.friedman,
+        posthoc=COMMON.statistics.group.posthoc,
+        figure_bassin_pop_both=COMMON.plots.group.basin,
+        figure_population=COMMON.plots.group.population,
+        figure_single=expand(
+            COMMON.plots.subject_common.figure,
+            sub=SUBJECTS,
+        ),
 
-#     params:
-#         method_names=METHOD_PATHS,
-#         subjects=SUBJECTS,
+    params:
+        method_names=METHOD_PATHS,
+        method_colors=METHOD_COLORS,
+        subjects=SUBJECTS,
+        session_test=SESSION_TEST,
+        session_retest=SESSION_RETEST,
 
-#     log:
-#         f"{OUT}/derivatives/group/01_statistics/logs/stats_repro_figures.log",
+    log: COMMON.logs.statistics.application
 
-#     message:
-#         "postproc --> stats_repro_figures()"
+    singularity: CONTAINERS["r"]
 
-#     script:
-#         "scripts/r/stats_app.R"
+    message:
+        "postproc --> stats_application()"
+
+    script:
+        "scripts/r/stats_app.R"
 
 
-# rule stats_concordance:
-#     input:
-#         matching=rules.stats_application.output.matching,
-#         hausdorff=rules.stats_application.output.hausdorff,
-#         desc=rules.stats_application.output.desc,
+# 5. Stats concordance -----------------------------------------------------
+rule stats_concordance:
+    input:
+        matching=rules.stats_application.output.matching,
+        hausdorff=rules.stats_application.output.hausdorff,
+        desc=rules.stats_application.output.desc,
 
-#     output:
-#         tab=f"{OUT}/derivatives/group/01_statistics/tableau_methodes.tex",
+    output:
+        tab=COMMON.statistics.group.table_tex,
 
-#     singularity:
-#         CONTAINERS["r"]
+    params:
+        thr_basins=THR_BASINS,
+        session_test=SESSION_TEST,
+        session_retest=SESSION_RETEST,
 
-#     log:
-#         f"{OUT}/derivatives/group/01_statistics/logs/stats_repro_table.log",
+    log: COMMON.logs.statistics.concordance
 
-#     message:
-#         "postproc --> stats_repro_table()"
+    singularity: CONTAINERS["r"]
 
-#     script:
-#         "scripts/r/stats_concordance.R"
+    message:
+        "postproc --> stats_concordance()"
+
+    script:
+        "scripts/r/stats_concordance.R"
 
 
 # # rule evol:
@@ -864,20 +590,3 @@ rule application:
 
 # # #     script:
 # # #         "scripts/proj.py"
-
-# # 4. Aggregate preprocessing log ----------------------------------------------
-# rule aggregate_preproc_log:
-#     input:
-#         gii_vtk=PATHS["log_1"],
-#         gii_tk=PATHS["log_2"],
-#         texture=PATHS["log_3"]
-#     output:
-#         log=PATHS["log_4"]
-#     shell:
-#         """
-#         cat {input.gii_vtk} > {output.log}
-#         cat {input.gii_tk} >> {output.log}
-#         cat {input.texture} >> {output.log}
-
-#         rm {input.gii_vtk} {input.gii_tk} {input.texture}
-#         """

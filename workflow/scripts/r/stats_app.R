@@ -36,6 +36,36 @@ inputs <- snakemake@input
 params <- snakemake@params
 output <- snakemake@output
 
+# Sessions (from config, via Snakemake params)
+SESSION_TEST   <- as.character(unlist(params$session_test))
+SESSION_RETEST <- as.character(unlist(params$session_retest))
+
+if (length(SESSION_TEST) != 1 || length(SESSION_RETEST) != 1 ||
+    is.na(SESSION_TEST) || is.na(SESSION_RETEST)) {
+    stop("params$session_test and params$session_retest must each be a single value.")
+}
+
+# Label column names as written in the matching / Hausdorff TSV files
+LABEL_TEST   <- paste0("label_", SESSION_TEST)
+LABEL_RETEST <- paste0("label_", SESSION_RETEST)
+
+cat("Session test:  ", SESSION_TEST, "\n")
+cat("Session retest:", SESSION_RETEST, "\n\n")
+
+# Method colours (named list "method" -> colour, from Snakemake params)
+METHOD_COLORS <- unlist(params$method_colors)
+
+if (is.null(METHOD_COLORS) || is.null(names(METHOD_COLORS))) {
+    stop("params$method_colors must be a named dictionary {method: colour}.")
+}
+
+# The `method` column of the TSV files holds the method family ("SFG"),
+# not the full method_path ("SFG/d0.15_l0.1"): key everything on that name.
+base_name <- function(x) sub("/.*$", "", as.character(x))
+
+names(METHOD_COLORS) <- base_name(names(METHOD_COLORS))
+METHOD_COLORS <- METHOD_COLORS[!duplicated(names(METHOD_COLORS))]
+
 # ------------------------------------------------------------
 # 1. Helper functions
 # ------------------------------------------------------------
@@ -58,7 +88,7 @@ read_tsv_safe <- function(files) {
 exclude_label_zero <- function(df) {
     label_columns <- intersect(
         c("basin", "basin_test", "basin_retest",
-          "label_HCP_test", "label_HCP_retest", "label"),
+          LABEL_TEST, LABEL_RETEST, "label"),
         names(df)
     )
 
@@ -74,12 +104,12 @@ exclude_label_zero <- function(df) {
 #' suffixed column names (_test / _retest) ready to be joined.
 #' @return list(test = tibble, retest = tibble)
 split_descriptive <- function(descriptive) {
-    side_table <- function(acq, suffix) {
+    side_table <- function(session, suffix) {
         descriptive %>%
-            filter(test == acq) %>%
+            filter(test == session) %>%
             transmute(
                 method, subject, side,
-                "label_HCP_{suffix}"   := basin,
+                "label_{suffix}"       := basin,
                 "IG_{suffix}"          := IG,
                 "area_mesh_{suffix}"   := area_mesh,
                 "volume_mesh_{suffix}" := volume_mesh,
@@ -91,8 +121,8 @@ split_descriptive <- function(descriptive) {
     }
 
     list(
-        test   = side_table("HCP_test", "test"),
-        retest = side_table("HCP_retest", "retest")
+        test   = side_table(SESSION_TEST, "test"),
+        retest = side_table(SESSION_RETEST, "retest")
     )
 }
 
@@ -102,15 +132,15 @@ build_all_dist <- function(hausdorff, matching, desc_split) {
     hausdorff %>%
         inner_join(
             matching,
-            by = c("subject", "side", "label_HCP_test", "label_HCP_retest")
+            by = c("subject", "side", "label_test", "label_retest")
         ) %>%
         left_join(
             desc_split$test,
-            by = c("method", "subject", "side", "label_HCP_test")
+            by = c("method", "subject", "side", "label_test")
         ) %>%
         left_join(
             desc_split$retest,
-            by = c("method", "subject", "side", "label_HCP_retest")
+            by = c("method", "subject", "side", "label_retest")
         ) %>%
         mutate(mean_dist = mean_nn)
 }
@@ -125,7 +155,7 @@ basin_means <- function(df) {
             nb_feuilles = (nb_feuilles_test + nb_feuilles_retest) / 2,
             area_basin  = (area_basin_test + area_basin_retest) / 2
         ) %>%
-        group_by(method, subject, basin_test = label_HCP_test) %>%
+        group_by(method, subject, basin_test = label_test) %>%
         summarise(
             nb_feuilles = mean(nb_feuilles, na.rm = TRUE),
             area_basin  = mean(area_basin, na.rm = TRUE),
@@ -182,28 +212,15 @@ compute_cor <- function(df, facet) {
         )
 }
 
-#' Methods in the configured order, followed by any newly detected ones.
-ordered_methods <- function(descriptive, method_names) {
-    detected <- unique(as.character(descriptive$method))
-    detected <- detected[!is.na(detected) & detected != ""]
-
-    methods <- c(
-        method_names[method_names %in% detected],
-        setdiff(detected, method_names)
-    )
-
-    if (length(methods) == 0) {
-        stop("No methods found in descriptive TSV files.")
+#' Named colour vector for the given methods, taken from the
+#' dictionary provided by Snakemake.
+method_colors <- function(methods, color_map) {
+    missing <- setdiff(methods, names(color_map))
+    if (length(missing) > 0) {
+        stop("No colour defined for method(s): ",
+             paste(missing, collapse = ", "))
     }
-    methods
-}
-
-#' Named colour vector, cycling over red/yellow/blue/green.
-method_colors <- function(methods) {
-    setNames(
-        rep(c("red", "yellow", "blue", "green"), length.out = length(methods)),
-        methods
-    )
+    color_map[methods]
 }
 
 #' Upper/lower bound of regression CI and data, per facet x method
@@ -389,6 +406,12 @@ theme_perso <- theme_grey(base_size = 12) +
         plot.margin = margin(5, 5, 5, 5)
     )
 
+#' Rename session-specific label columns to the generic internal names
+#' label_test / label_retest.
+standardize_labels <- function(df) {
+    rename(df, any_of(c(label_test = LABEL_TEST, label_retest = LABEL_RETEST)))
+}
+
 # ============================================================
 # 2. Read, clean, export global TSV files
 # ============================================================
@@ -411,6 +434,10 @@ write_tsv(hausdorff,   output$hausdorff)
 write_tsv(descriptive, output$desc)
 cat("Global TSV files exported.\n")
 
+# Generic label names for all downstream computations
+matching  <- standardize_labels(matching)
+hausdorff <- standardize_labels(hausdorff)
+
 # Test / retest tables and joined distance table
 desc_split <- split_descriptive(descriptive)
 all_dist   <- build_all_dist(hausdorff, matching, desc_split)
@@ -419,13 +446,13 @@ all_dist   <- build_all_dist(hausdorff, matching, desc_split)
 # 3. Methods and colours
 # ============================================================
 
-methods <- ordered_methods(
-    descriptive,
-    as.character(unlist(params$method_names))
-)
-cols_methods <- method_colors(methods)
+# Methods in the order given by Snakemake (no sorting / reordering).
+# The `method` column of the TSV files holds the family name ("SFG"),
+# so the full method_path is reduced to that name.
+methods <- unique(base_name(unlist(params$method_names)))
+cols_methods <- method_colors(methods, METHOD_COLORS)
 
-cat("\nMethods detected:", paste(methods, collapse = ", "), "\n")
+cat("\nMethods:", paste(methods, collapse = ", "), "\n")
 
 # ============================================================
 # 4. Basin / population figure
@@ -550,12 +577,12 @@ df_pop <- df_subject %>%
 single_subject_data <- function(subj, lab) {
     matching %>%
         filter(subject == subj) %>%
-        select(subject, side, label_HCP_test, label_HCP_retest) %>%
+        select(subject, side, label_test, label_retest) %>%
         distinct() %>%
         inner_join(desc_split$test,
-                   by = c("subject", "side", "label_HCP_test")) %>%
+                   by = c("subject", "side", "label_test")) %>%
         inner_join(desc_split$retest,
-                   by = c("method", "subject", "side", "label_HCP_retest")) %>%
+                   by = c("method", "subject", "side", "label_retest")) %>%
         basin_means() %>%
         transmute(method, x, nb_feuilles, panel = lab)
 }

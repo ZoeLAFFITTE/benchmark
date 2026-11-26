@@ -27,6 +27,30 @@ cat("============================================================\n\n")
 
 input  <- snakemake@input
 output <- snakemake@output
+input  <- snakemake@input
+params <- snakemake@params
+output <- snakemake@output
+
+# Sessions and overlap threshold (from config, via Snakemake params)
+SESSION_TEST   <- as.character(unlist(params$session_test))
+SESSION_RETEST <- as.character(unlist(params$session_retest))
+THR_BASINS     <- as.numeric(unlist(params$thr_basins))
+
+if (length(SESSION_TEST) != 1 || length(SESSION_RETEST) != 1 ||
+    is.na(SESSION_TEST) || is.na(SESSION_RETEST)) {
+    stop("params$session_test and params$session_retest must each be a single value.")
+}
+if (length(THR_BASINS) != 1 || is.na(THR_BASINS)) {
+    stop("params$thr_basins must be a single numeric value.")
+}
+
+# Label column names as written in the global TSV files
+LABEL_TEST   <- paste0("label_", SESSION_TEST)
+LABEL_RETEST <- paste0("label_", SESSION_RETEST)
+
+cat("Session test:  ", SESSION_TEST, "\n")
+cat("Session retest:", SESSION_RETEST, "\n")
+cat("Overlap threshold:", THR_BASINS, "\n\n")
 
 # ------------------------------------------------------------
 # 1. Helper functions
@@ -43,12 +67,12 @@ read_tsv_safe <- function(file) {
 #' suffixed column names (_test / _retest) ready to be joined.
 #' @return list(test = tibble, retest = tibble)
 split_descriptive <- function(descriptive) {
-    side_table <- function(acq, suffix) {
+    side_table <- function(session, suffix) {
         descriptive %>%
-            filter(test == acq) %>%
+            filter(test == session) %>%
             transmute(
                 method, subject, side,
-                "label_HCP_{suffix}"   := basin,
+                "label_{suffix}"       := basin,
                 "IG_{suffix}"          := IG,
                 "area_mesh_{suffix}"   := area_mesh,
                 "volume_mesh_{suffix}" := volume_mesh,
@@ -60,8 +84,8 @@ split_descriptive <- function(descriptive) {
     }
 
     list(
-        test   = side_table("HCP_test", "test"),
-        retest = side_table("HCP_retest", "retest")
+        test   = side_table(SESSION_TEST, "test"),
+        retest = side_table(SESSION_RETEST, "retest")
     )
 }
 
@@ -71,25 +95,31 @@ build_all_dist <- function(hausdorff, matching, desc_split) {
     hausdorff %>%
         inner_join(
             matching,
-            by = c("subject", "side", "label_HCP_test", "label_HCP_retest")
+            by = c("subject", "side", "label_test", "label_retest")
         ) %>%
         left_join(
             desc_split$test,
-            by = c("method", "subject", "side", "label_HCP_test")
+            by = c("method", "subject", "side", "label_test")
         ) %>%
         left_join(
             desc_split$retest,
-            by = c("method", "subject", "side", "label_HCP_retest")
+            by = c("method", "subject", "side", "label_retest")
         ) %>%
         mutate(mean_dist = mean_nn)
+}
+
+#' Rename session-specific label columns to the generic internal names
+#' label_test / label_retest.
+standardize_labels <- function(df) {
+    rename(df, any_of(c(label_test = LABEL_TEST, label_retest = LABEL_RETEST)))
 }
 
 # ------------------------------------------------------------
 # 2. Load global tables and rebuild all_dist
 # ------------------------------------------------------------
 
-matching    <- read_tsv_safe(input$matching)
-hausdorff   <- read_tsv_safe(input$hausdorff)
+matching    <- standardize_labels(read_tsv_safe(input$matching))
+hausdorff   <- standardize_labels(read_tsv_safe(input$hausdorff))
 descriptive <- read_tsv_safe(input$desc)
 
 all_dist <- build_all_dist(hausdorff, matching, split_descriptive(descriptive))
@@ -137,9 +167,8 @@ all_dist_resume <- all_dist %>%
 # ------------------------------------------------------------
 # 4. Summary by method (distances only for overlap >= 0.7)
 # ------------------------------------------------------------
-
 dist_stats <- all_dist %>%
-    filter(overlap >= 0.7) %>%
+    filter(overlap >= THR_BASINS) %>%
     group_by(method) %>%
     summarise(
         mean_dist_mean   = mean(mean_dist, na.rm = TRUE),

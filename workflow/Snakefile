@@ -195,31 +195,6 @@ rule compute_textures:
 # =============================================================================
 # FUNDI EXTRACTION
 # =============================================================================
-# 0. SFG -----------------------------------------------------------------
-# rule SFG:
-#     input:
-#         white_gii = INPUTS.white_gii,
-#         dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
-#         basins_white_gii = INPUTS.basins_gii,
-
-#     output:
-#         skeletons = SFG.extraction.skeleton,
-
-#     params:
-#         seuil_dist = lambda wc: float(wc.sdist),
-#         seuil_len = lambda wc: float(wc.slen),
-    
-#     log: SFG.logs.extraction.sfg
-
-#     benchmark: SFG.benchmarks.extraction.sfg
-
-#     conda: ENVIRONMENTS["slam"]
-
-#     message :
-#         "fundi extraction --> SFG() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
-
-#     script:
-#         "scripts/python/sfg.py"
 
 # 0. SFG -----------------------------------------------------------------
 rule SFG:
@@ -232,6 +207,7 @@ rule SFG:
         skeletons = SFG.extraction.skeleton,
 
     params:
+        debog=False,
         seuil_dist = lambda wc: float(wc.sdist),
         seuil_len = lambda wc: float(wc.slen),
     
@@ -245,7 +221,7 @@ rule SFG:
         "fundi extraction --> SFG() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
 
     script:
-        "scripts/python/sfg_copy.py"
+        "scripts/python/sfg.py"
 
 
 #1. Cachia -------------------------------------------------------------------
@@ -404,7 +380,7 @@ rule plot_ISBI:
         ),
 
     params:
-        thr_basins=THR_BASINS,
+        thr_basins=0,
         method_colors=METHOD_COLORS,
         method_names=METHOD_PATHS,
         session_test=SESSION_TEST,
@@ -580,6 +556,70 @@ rule stats_concordance:
 
     script:
         "scripts/r/stats_concordance.R"
+
+
+# 6. DCE -----------------------------------------------------
+rule compute_dce:
+    input:
+        white_gii = INPUTS.white_gii,
+        dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
+        basins_white_gii = INPUTS.basins_gii,
+
+    output:
+        results_tsv = COMMON.statistics.subject.dce,
+    
+    log: COMMON.logs.statistics.dce
+
+    conda: ENVIRONMENTS["slam"]
+
+    message :
+        "DCE --> compute_dce() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
+    script:
+        "scripts/python/compute_dce.py"
+
+
+rule plot_dce:
+    input:
+        white_gii = INPUTS.white_gii,
+        dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
+        basins_white_gii = INPUTS.basins_gii,
+        dce_tsv = rules.compute_dce.output.results_tsv,
+
+    output:
+        dce_plot = COMMON.plots.subject_common.dce,
+
+    log: COMMON.logs.plots.dce
+
+    conda:
+        ENVIRONMENTS["slam"]
+
+    message:
+        "DCE --> plot_dce() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
+    script:
+        "scripts/python/plot_dce.py"
+
+
+rule compute_stats_dce:
+    input:
+        white_gii = INPUTS.white_gii,
+        dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
+        basins_white_gii = INPUTS.basins_gii,
+        dce_tsv = rules.compute_dce.output.results_tsv,
+
+    output:
+        results_tsv = COMMON.statistics.subject.stats_dce,
+    
+    log: COMMON.logs.statistics.stats_dce
+
+    conda: ENVIRONMENTS["slam"]
+
+    message :
+        "DCE --> compute_stats_dce() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
+    script:
+        "scripts/python/stats_dce.py"
 
 
 # # rule evol:

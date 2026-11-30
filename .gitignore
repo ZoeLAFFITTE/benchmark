@@ -5,6 +5,8 @@ images/
 
 envs/slam/
 
+slam/
+
 workflow/results*/
 results*/
 data_test*/

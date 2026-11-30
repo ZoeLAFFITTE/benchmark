@@ -37,6 +37,20 @@ def get_border_mask(faces, labels):
     return mask
 
 
+def binarize(n_vertices, indices):
+    """Texture binaire (0/1) avec 1 aux sommets `indices`."""
+    tex = np.zeros(n_vertices, dtype=np.int16)
+    tex[np.asarray(indices, dtype=int)] = 1
+    return tex
+
+
+def get_basin_borders(white_mesh, indices):
+    """Contour (1 sommet de large) d'une région sélectionnée."""
+    labels = binarize(len(white_mesh.vertices), indices)
+    border_mask = get_border_mask(white_mesh.faces, labels)
+    return np.where(border_mask & (labels == 1))[0]
+
+
 def build_basin_graph(
     basin,
     skeletons,
@@ -181,3 +195,5 @@ def segment_mesh(graph):
                 segments.append(segment)
 
     return segments
+
+

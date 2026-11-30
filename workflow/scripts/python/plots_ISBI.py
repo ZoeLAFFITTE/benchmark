@@ -107,10 +107,12 @@ def create_skeleton_trace(
     )
 
 
+
 def get_reproducible_basins(match_tsv, test, threshold):
     """
-    Retrieve reproducible basin labels for the selected acquisition
-    (HCP_test or HCP_retest).
+    Retrieve matched basin labels for the selected acquisition.
+    If threshold == 0, retrieve all matched basins.
+    Otherwise, filter by the overlap threshold.
     """
 
     df_matches = pd.read_csv(match_tsv, sep="\t")
@@ -120,14 +122,16 @@ def get_reproducible_basins(match_tsv, test, threshold):
         errors="raise",
     )
 
-    df_reproducible = df_matches[
-        df_matches["overlap"] >= threshold
-    ]
+    # Apply overlap filtering only if threshold > 0
+    if threshold > 0:
+        df_matches = df_matches[
+            df_matches["overlap"] >= threshold
+        ]
 
     basin_column = f"label_{test}"
 
-    reproducible_basins = (
-        df_reproducible[basin_column]
+    selected_basins = (
+        df_matches[basin_column]
         .dropna()
         .astype(int)
         .to_numpy()
@@ -135,10 +139,10 @@ def get_reproducible_basins(match_tsv, test, threshold):
 
     print(f"Acquisition: {test}")
     print(f"Overlap threshold: {threshold}")
-    print(f"Number of reproducible basins: {len(reproducible_basins)}")
-    print(f"Reproducible basins: {reproducible_basins}")
+    print(f"Number of selected basins: {len(selected_basins)}")
+    print(f"Selected basins: {selected_basins}")
 
-    return reproducible_basins
+    return selected_basins
 
 
 if __name__ == "__main__":

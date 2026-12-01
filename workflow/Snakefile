@@ -622,6 +622,32 @@ rule compute_stats_dce:
         "scripts/python/stats_dce.py"
 
 
+rule compute_stats_basin:
+    input:
+        white_gii = INPUTS.white_gii,
+        dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
+        basins_white_gii = INPUTS.basins_gii,
+        dce_tsv = rules.compute_dce.output.results_tsv,
+
+    output:
+        curv_plot = COMMON.plots.subject_common.curv_plot,
+        angles_plot = COMMON.plots.subject_common.angles_plot,
+        k_plot = COMMON.plots.subject_common.k_plot,
+        # closed_plot = COMMON.plots.subject_common.closed_plot,
+        results_tsv = COMMON.statistics.subject.stats_basin
+
+    log: COMMON.logs.plots.curv_plot
+
+    conda:
+        ENVIRONMENTS["slam"]
+
+    message:
+        "DCE --> plot_basin() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
+    script:
+        "scripts/python/stats_basin.py"
+
+
 # # rule evol:
 # #     input:
 # #         both_tsv = f"{OUT}/aggregated/zoe/adapt/both/all_dist.tsv",

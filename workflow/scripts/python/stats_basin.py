@@ -1,0 +1,752 @@
+import math
+import numpy as np
+import pandas as pd
+import trimesh
+import plotly.graph_objects as go
+from scipy.spatial.distance import pdist
+from scipy.signal import find_peaks
+import potpourri3d as pp3d
+import networkx as nx
+import slam.io as sio
+import slam.topology as stop
+import slam.plot as splt
+import slam.curvature as scurv
+
+
+def build_submesh(mesh, indices, pro=False):
+    """
+    Retourne un sous-mesh propre à partir d'une sélection de vertices.
+    """
+
+    vertex_mapping = {old: new for new, old in enumerate(indices)}
+
+    vertices = mesh.vertices[indices]
+
+    faces = [
+        [vertex_mapping[v] for v in face]
+        for face in mesh.faces
+        if all(v in vertex_mapping for v in face)
+    ]
+
+    return trimesh.Trimesh(vertices=vertices, faces=np.array(faces), process=pro)
+
+
+def convexity(vol_obj, vol_convex):
+    """
+    Calcule la convexité volumique d'un objet.
+    Volume de l'objet / volume de son enveloppe convexe.
+    Sa valeur est comprise entre 0 et 1.
+    ==> La proportion de creux et de concavités. Si le bassin a beaucoup de bras ou de renfoncements, ce score baisse.
+    ==> basin
+
+
+    Parameters
+    ----------
+    vol_obj : float
+        Volume de l'objet.
+    vol_convex : float
+        Volume de l'enveloppe convexe de l'objet.
+
+
+    Returns
+    -------
+    _ : float
+        Indicateur de convexité (vol_obj / vol_convex).
+        Plus la valeur est proche de 1, plus l'objet est proche d'une forme convexe.
+    """
+
+    return vol_obj / vol_convex
+
+
+def sphericity(vol_obj, surf_obj):
+    """
+    Calcule la sphéricité d'un objet, sphéricité de Wadell : 1 pour une sphère, < 1 sinon
+    Compare la forme d'un objet à celle d'une sphère parfaite.
+    ψ = π^(1/3) * (6V)^(2/3) / S
+    où V est le volume de l'objet et S sa surface.
+    ==> L'écart par rapport à une sphère parfaite (1 = sphère, proche de 0 = forme très étirée ou ramifiée).
+     ==> basin
+
+    Parameters
+    ----------
+    vol_obj : float
+        Volume de l'objet.
+    surf_obj : float
+        Surface de l'objet.
+
+
+    Returns
+    -------
+    psi : float
+        Sphéricité de l'objet. Elle vaut 1 pour une sphère parfaite.
+    """
+    a = math.pi ** (1 / 3)
+    b = (6 * vol_obj) ** (2 / 3)
+    psi = (a * b) / surf_obj
+    return psi
+
+
+def packing(surf_obj, surf_convex):
+    """
+    Calcule l'indice de gyrification.
+    Surface de l'objet / surface de son enveloppe convexe.
+     ==> basin
+
+    Parameters
+    ----------
+    surf_obj : float
+        Surface de l'objet.
+    surf_convex : float
+        Surface de l'enveloppe convexe.
+
+
+    Returns
+    -------
+    _: float
+        Valeur du rapport surf_obj / surf_convex.
+        Un résultat proche de 1 indique un objet dont la surface est proche
+        de celle de son enveloppe convexe.
+    """
+    return surf_obj / surf_convex
+
+
+def perimeter(obj):
+    """
+    Périmètre du contour d'un mesh triangulé ouvert :
+    somme des longueurs 3D des arêtes appartenant à une seule face.
+    ==> contour
+    """
+    # nombre de faces par arête unique
+    counts = np.bincount(obj.edges_unique_inverse, minlength=len(obj.edges_unique))
+    boundary = counts == 1
+
+    boundaries = stop.mesh_boundary(obj)
+    print(len(boundaries), [len(b) for b in boundaries])
+
+    print(obj.edges_unique_length[boundary].sum())
+
+    # longueurs déjà calculées par trimesh
+    return obj.edges_unique_length[boundary].sum()
+
+
+def closed_mesh(open_obj, closed_obj):
+    # patch = faces ajoutées par la fermeture
+    patch_faces = closed_obj.faces[len(open_obj.faces) :]
+    surf = trimesh.Trimesh(closed_obj.vertices, patch_faces, process=False)
+    surf.remove_unreferenced_vertices()
+
+    return surf
+
+
+def elongation_boundary(surf_closed):
+    """
+    ER = diamètre du cercle de même aire / Lmax, calculé sur la fermeture.
+    ==> contour
+    """
+
+    # Lmax : distance maximale entre deux sommets de l'enveloppe convexe
+    surf_convex = surf_closed.convex_hull
+    Lmax = pdist(surf_convex.vertices).max()
+    area_closed = surf_closed.area
+
+    return 2 * np.sqrt(area_closed / np.pi) / Lmax
+
+
+def sinuosity(open_obj, surf_closed):
+    """
+    P / (2*sqrt(pi*A)) : 1 pour un cercle, > 1 sinon.
+    P = périmètre du bord du mesh ouvert, A = aire de la fermeture.
+    ==> contour
+    """
+
+    P = perimeter(open_obj)
+    A = surf_closed.area
+
+    return P / (2 * np.sqrt(np.pi * A))
+
+
+def curv_boundary(open_obj):
+    """
+    TC = somme des angles de déviation entre segments successifs du contour.
+    Angle de déviation = angle entre le segment i et le segment i+1
+    (0 = ligne droite).
+    ==> contour
+    """
+
+    boundary_idx = max(stop.mesh_boundary(open_obj), key=len)
+    pts = np.asarray(open_obj.vertices)[boundary_idx]
+
+    # segments successifs (fermeture de la boucle)
+    seg = np.roll(pts, -1, axis=0) - pts
+    seg_next = np.roll(seg, -1, axis=0)
+
+    # angle entre segment i et segment i+1
+    dot = np.einsum("ij,ij->i", seg, seg_next)
+    norms = np.linalg.norm(seg, axis=1) * np.linalg.norm(seg_next, axis=1)
+    cos = np.clip(dot / norms, -1.0, 1.0)
+    angles = np.arccos(cos)
+
+    return angles
+
+
+def inertia_shape(closed_obj):
+    """
+    Elongation et flatness à partir des moments principaux d'inertie
+    ==> basin
+    """
+    comp, _ = trimesh.inertia.principal_axis(closed_obj.moment_inertia)
+    c = np.sort(comp)  # c[0] <= c[1] <= c[2]
+
+    elongation = c[2] / c[0]
+    flatness = c[1] / c[0]
+
+    return elongation, flatness
+
+
+def curvature(open_obj, mesh, indices, PrincipalCurvatures=None):
+    """
+    Statistiques de courbure de open_obj, estimées par sommet avec slam
+    (curvatures_and_derivatives, puis decompose_curvature), puis résumées.
+    Les courbures sont estimées sur le mesh complet (`mesh`, moins de bruit
+    qu'un sous-mesh dont le bord est peu fiable), puis restreintes aux
+    sommets du bassin (`indices`).
+    Les courbures sont normalisées par la taille du bassin (s = sqrt(aire))
+    pour être sans unité et comparables entre sujets.
+
+    Parameters
+    ----------
+    open_obj : trimesh.Trimesh
+        Sous-mesh du bassin (sert à calculer l'aire pour la normalisation).
+    mesh : trimesh.Trimesh
+        Mesh complet (white_mesh) sur lequel la courbure est estimée.
+    indices : array
+        Indices dans `mesh` des sommets du bassin (ceux de build_submesh).
+    PrincipalCurvatures : array (2, n_vertices), optionnel
+        Courbures principales déjà calculées sur `mesh`. À fournir pour éviter
+        de les recalculer à chaque bassin.
+
+    Returns
+    -------
+    dict avec, pour chaque quantité, médiane / moyenne / écart-type :
+
+    curvedness_* : C = sqrt((k1² + k2²) / 2), normalisée par s (sans unité).
+        Intensité de la courbure, sans signe : 0 = plan, grand = surface
+        très courbée ou plissée.
+
+    mean_curv_* : H = (k1 + k2) / 2, normalisée par s (sans unité).
+        Le signe indique le côté vers lequel la surface est bombée
+        (convexe ou concave selon l'orientation des normales).
+
+    gaussian_curv_* : K = k1 * k2, normalisée par s² (sans unité).
+        K > 0 : dôme ou cuvette, K < 0 : selle, K ≈ 0 : plan ou cylindre.
+
+    shapeIndex_* : indice de Koenderink & van Doorn, dans [-1, 1], sans unité.
+        Type de forme indépendant de la taille : cuvette, vallée, selle,
+        crête, dôme (signe selon la convention des normales, à vérifier
+        sur une sphère).
+
+    ==> basin
+    """
+    ###########################################################################
+    # Estimations of principal curvatures (sur le mesh complet)
+    if PrincipalCurvatures is None:
+        PrincipalCurvatures, _, _= (
+            scurv.curvatures_and_derivatives(mesh)
+        )
+
+    # restriction aux sommets du bassin
+    PrincipalCurvatures = PrincipalCurvatures[:, indices]
+
+    ###########################################################################
+    # Gauss curvature from principal curvatures
+    gaussian_curv = PrincipalCurvatures[0, :] * PrincipalCurvatures[1, :]
+
+    ###########################################################################
+    # Mean curvature from principal curvatures
+    mean_curv = 0.5 * (PrincipalCurvatures[0, :] + PrincipalCurvatures[1, :])
+
+    ###########################################################################
+    # Decomposition into ShapeIndex and Curvedness
+    # (Koenderink & van Doorn, Surface shape and curvature scales)
+    shapeIndex, curvedness = scurv.decompose_curvature(PrincipalCurvatures)
+
+    ###########################################################################
+    # Normalisation par la taille : 1/L -> * s ; 1/L² -> * s²
+    s = np.sqrt(open_obj.area)
+
+    def clean(x):
+        x = np.asarray(x, dtype=float)
+        x[~np.isfinite(x)] = np.nan
+        return x
+
+    curvedness = clean(curvedness) * s
+    mean_curv = clean(mean_curv) * s
+    gaussian_curv = clean(gaussian_curv) * s**2
+    shapeIndex = clean(shapeIndex)
+
+    return {
+        "curvedness_median": np.nanmedian(curvedness),
+        "curvedness_mean": np.nanmean(curvedness),
+        "curvedness_std": np.nanstd(curvedness),
+        "mean_curv_median": np.nanmedian(mean_curv),
+        "mean_curv_mean": np.nanmean(mean_curv),
+        "mean_curv_std": np.nanstd(mean_curv),
+        "gaussian_curv_median": np.nanmedian(gaussian_curv),
+        "gaussian_curv_mean": np.nanmean(gaussian_curv),
+        "gaussian_curv_std": np.nanstd(gaussian_curv),
+        "shapeIndex_median": np.nanmedian(shapeIndex),
+        "shapeIndex_mean": np.nanmean(shapeIndex),
+        "shapeIndex_std": np.nanstd(shapeIndex),
+    }
+
+
+def boundary_curvature(open_obj, PrincipalCurvatures, indices):
+    """
+    Stats de k1, k2 et H le long du contour de open_obj.
+    PrincipalCurvatures : sortie de scurv.curvatures_and_derivatives(white_mesh)[0]
+                          (calculée UNE fois sur la surface complète)
+    indices : indices dans white_mesh des sommets du bassin (ceux de build_submesh)
+    ==> contour
+    """
+    # sommets du contour dans l'ordre, convertis en indices de white_mesh
+    loop = max(stop.mesh_boundary(open_obj), key=len)
+    idx = np.asarray(indices)[loop]
+
+    k1 = PrincipalCurvatures[0, idx]
+    k2 = PrincipalCurvatures[1, idx]
+    H = 0.5 * (k1 + k2)
+
+    # normalisation par la taille (1/L -> sans unité)
+    s = np.sqrt(open_obj.area)
+
+    # minima / maxima locaux du profil de H le long du contour
+    n_max = len(find_peaks(H)[0])
+    n_min = len(find_peaks(-H)[0])
+
+    out = {"n_maxima": n_max, "n_minima": n_min}
+    for name, x in (("k1", k1), ("k2", k2), ("H", H)):
+        x = x * s
+        out.update(
+            {
+                f"{name}_median": np.median(x),
+                f"{name}_mean": x.mean(),
+                f"{name}_std": x.std(),
+                f"{name}_min": x.min(),
+                f"{name}_max": x.max(),
+            }
+        )
+    return out, H
+
+
+def geodesic_matrix(solver, global_to_local, vertices, contour, cache):
+    """
+    Matrice (n, n) des distances géodésiques entre sommets du contour.
+    Le cache de compute_dce est réutilisé : chaque ligne = un compute_distance.
+    """
+    n = len(contour)
+    D = np.full((n, n), np.inf)
+
+    for a_pos, u in enumerate(contour):
+        for b_pos, v in enumerate(contour):
+            if b_pos <= a_pos:
+                continue
+            d = length(solver, global_to_local, vertices, u, v, cache)
+            D[a_pos, b_pos] = D[b_pos, a_pos] = d
+
+    return D
+
+
+
+def k_mean_contour(solver, global_to_local, vertices, contour, cache=None):
+    """
+    Calcule le coût DCE moyen de chaque sommet du contour,
+    en considérant tous les autres sommets comme successeur potentiel.
+
+    Aucun sommet n'est effectivement supprimé.
+
+    Retourne :
+        k_mean : tableau de taille n, aligné sur le contour.
+    """
+
+    if cache is None:
+        cache = {}
+
+    n = len(contour)
+
+    if n < 3:
+        return np.full(n, np.nan)
+
+    # Matrice des distances géodésiques entre tous les sommets.
+    D = geodesic_matrix(
+        solver, global_to_local, vertices, contour, cache
+    )
+
+    k_mean = np.full(n, np.nan)
+
+    for i in range(n):
+
+        prev = (i - 1) % n
+
+        # Distance entre le sommet précédent et i.
+        a = D[prev, i]
+
+        vals = []
+
+        for j in range(n):
+
+            # Exclusion des triplets dégénérés.
+            if j == i or j == prev:
+                continue
+
+            # Distances géodésiques.
+            b = D[i, j]
+            c = D[prev, j]
+
+            # Même limitation que dans le DCE.
+            c = min(c, a + b)
+
+            if not np.isfinite(a + b) or not np.isfinite(c):
+                continue
+
+            if c <= 0:
+                continue
+
+            # Coût DCE.
+            k = (a + b) / np.sqrt(c)
+
+            vals.append(k)
+
+        if vals:
+            k_mean[i] = np.mean(vals)
+
+    valid = k_mean[np.isfinite(k_mean)]
+    if len(valid) == 0:
+        return k_mean, np.nan, np.nan, np.nan, np.nan, np.nan
+
+    mean_k_mean = np.mean(valid)
+    k_std = np.std(valid)
+    k_median = np.median(valid)
+    k_min = np.min(valid)
+    k_max = np.max(valid)    
+
+    return k_mean, mean_k_mean, k_std, k_median, k_min, k_max
+
+
+def build_geodesic_solver(vertices, faces, region):
+    """
+    Construit un solveur géodésique Potpourri3D
+    sur toute la surface du bassin.
+    """
+
+    # Sélection des triangles dont les trois sommets
+    # appartiennent au bassin.
+    face_mask = region[faces].all(axis=1)
+    faces_region = faces[face_mask]
+
+    # Récupération des sommets utilisés dans ces triangles.
+    used_vertices = np.unique(faces_region)
+
+    # Correspondance entre indices globaux et indices locaux.
+    global_to_local = np.full(len(vertices), -1, dtype=int)
+    global_to_local[used_vertices] = np.arange(len(used_vertices))
+
+    # Extraction des coordonnées des sommets du bassin.
+    vertices_region = vertices[used_vertices].astype(np.float64)
+
+    # Conversion des faces en indices locaux.
+    faces_local = global_to_local[faces_region].astype(np.int32)
+
+    # Création du solveur géodésique.
+    solver = pp3d.MeshHeatMethodDistanceSolver(
+        vertices_region,
+        faces_local
+    )
+
+    return solver, global_to_local
+
+
+def geodesic(solver, global_to_local, u, v, cache):
+    """
+    Distance géodésique entre deux sommets du bassin
+    avec Potpourri3D.
+    """
+
+    # Conversion des indices globaux en indices locaux.
+    u_local = global_to_local[u]
+    v_local = global_to_local[v]
+
+    # Vérification de l'appartenance au sous-maillage.
+    if u_local == -1 or v_local == -1:
+        return np.inf
+
+    # Calcul des distances depuis u si nécessaire.
+    if u_local not in cache:
+        cache[u_local] = solver.compute_distance(int(u_local))
+
+    # Distance géodésique entre u et v.
+    return float(cache[u_local][v_local])
+
+
+def length(solver, global_to_local, vertices, u, v, cache):
+    """
+    Calcule la distance géodésique entre deux sommets.
+    """
+
+    d = geodesic(solver, global_to_local, u, v, cache)
+
+    # Distance euclidienne de secours si aucun chemin géodésique
+    # valide n'est disponible.
+    if not np.isfinite(d):
+        return float(np.linalg.norm(vertices[u] - vertices[v]))
+
+    return d
+
+
+if __name__ == "__main__":
+
+    white_mesh = sio.load_mesh(snakemake.input.white_gii)
+    dpf_star = sio.load_texture(snakemake.input.dpf_white_gii).darray[0]
+    basins = sio.load_texture(snakemake.input.basins_white_gii).darray[0]
+    df_dce = pd.read_csv(snakemake.input.dce_tsv, sep="\t")
+
+    sub = str(snakemake.wildcards.sub).strip()
+    test = str(snakemake.wildcards.test).strip()
+    side = str(snakemake.wildcards.side).strip()
+
+    for col in ["subject", "side", "test"]:
+        df_dce[col] = df_dce[col].astype(str).str.strip()
+    df_dce = df_dce[
+        (df_dce["subject"] == sub)
+        & (df_dce["side"] == side)
+        & (df_dce["test"] == test)
+    ]
+
+    results = []
+    mesh_area = white_mesh.area
+    mesh_vol = white_mesh.volume
+    mesh_hull = white_mesh.convex_hull
+    IG = packing(mesh_area, mesh_hull.area)
+
+    # Estimations of principal curvatures
+    PC, _, _ = scurv.curvatures_and_derivatives(white_mesh)
+
+     # ---- buffers pour les plots globaux ----
+    basin_traces = []   # (label, pts, k_values, angles_deg, test_feature)
+
+    for label, df_b in df_dce.groupby("basin"):
+        label = int(label)
+
+        if label == 0:
+            continue
+
+        print(f"LABEL: {label}")
+
+
+        # Même région que dans compute_dce
+        threshold = float(df_b["dpf_threshold"].iloc[0])
+        region = (basins == label) & (dpf_star >= threshold)
+        indices = np.flatnonzero(region)
+
+        basin = build_submesh(white_mesh, indices)
+        closed_basin, nb_verts_added = stop.close_mesh(basin)
+        trimesh.repair.fix_normals(closed_basin)
+        print(basin.is_watertight)
+
+        print(closed_basin.is_watertight, closed_basin.is_winding_consistent, closed_basin.volume, closed_basin.area)
+
+        #solveur potpourri3d
+        solver, global_to_local = build_geodesic_solver(
+            white_mesh.vertices, white_mesh.faces, region
+        )
+        loop = max(stop.mesh_boundary(basin), key=len)
+        pts = np.asarray(basin.vertices)[loop]
+        contour = indices[loop]
+
+        # Calcul des K moyens
+        k_values, k_contour_mean, k_contour_std, k_contour_median, k_contour_min, k_contour_max = k_mean_contour(
+            solver,
+            global_to_local,
+            white_mesh.vertices,
+            contour
+        )
+
+        ###MÉTRIQUES AU NIVEAU DU BASSIN
+        basin_area = basin.area
+        basin_vol = closed_basin.volume
+        basin_hull = basin.convex_hull
+        closed_basin_hull = closed_basin.convex_hull
+
+        elongation, flatness = inertia_shape(closed_basin)
+        basin_sphericity = sphericity(closed_basin.volume, closed_basin.area)
+        basin_convexity = convexity(closed_basin.volume, closed_basin_hull.volume)
+        basin_curvature_distrib = curvature(basin, white_mesh, indices, PrincipalCurvatures=PC)
+
+        ###MÉTRIQUES AU NIVEAU DU CONTOUR
+        surf_closed = closed_mesh(basin, closed_basin)
+        contour_perimeter = perimeter(basin)
+        contour_area = surf_closed.area
+        contour_elongation = elongation_boundary(surf_closed)
+        contour_sinuosity = sinuosity(basin, surf_closed)
+        angles = curv_boundary(basin)
+        tc = angles.sum()
+        contour_tc = np.degrees(tc)
+        angles_deg = np.degrees(angles)
+
+        contour_curvature_distrib, test_feature = boundary_curvature(basin, PC, indices)
+
+        results.append({
+            "method": "DCE",
+            "subject": sub,
+            "side": side,
+            "test": test,
+            "mesh_area": mesh_area,
+            "mesh_vol": mesh_vol,
+            "IG": IG,
+            "basin": label,
+            "dpf_threshold": threshold,
+            "basin_area": basin_area,
+            "basin_volume": basin_vol,
+            "basin_packing": packing(basin.area, basin_hull.area),
+            "basin_elongation": elongation,
+            "basin_flatness": flatness,
+            "basin_sphericity": basin_sphericity,
+            "basin_convexity": basin_convexity,
+            "basin_curvedness": [basin_curvature_distrib["curvedness_median"], basin_curvature_distrib["curvedness_mean"], basin_curvature_distrib["curvedness_std"]],
+            "basin_mean_curv": [basin_curvature_distrib["mean_curv_median"], basin_curvature_distrib["mean_curv_mean"], basin_curvature_distrib["mean_curv_std"]],
+            "basin_gaussian_curv": [basin_curvature_distrib["gaussian_curv_median"], basin_curvature_distrib["gaussian_curv_mean"], basin_curvature_distrib["gaussian_curv_std"]],
+            "basin_shapeIndex": [basin_curvature_distrib["shapeIndex_median"], basin_curvature_distrib["shapeIndex_mean"], basin_curvature_distrib["shapeIndex_std"]],
+            "boundary_area": contour_area,
+            "boundary_perimeter": contour_perimeter,
+            "boundary_elongation": contour_elongation,
+            "boundary_sinuosity": contour_sinuosity,
+            "boundary_tc": contour_tc,
+            "boundary_k1_curvature": [contour_curvature_distrib["k1_median"], contour_curvature_distrib["k1_mean"], contour_curvature_distrib["k1_std"], contour_curvature_distrib["k1_min"], contour_curvature_distrib["k1_max"]],
+            "boundary_k2_curvature": [contour_curvature_distrib["k2_median"], contour_curvature_distrib["k2_mean"], contour_curvature_distrib["k2_std"], contour_curvature_distrib["k2_min"], contour_curvature_distrib["k2_max"]],
+            "boundary_H_curvature": [contour_curvature_distrib["H_median"], contour_curvature_distrib["H_mean"], contour_curvature_distrib["H_std"], contour_curvature_distrib["H_min"], contour_curvature_distrib["H_max"]],
+            "boundary_n_max": contour_curvature_distrib["n_maxima"],
+            "boundary_n_min": contour_curvature_distrib["n_minima"],
+            "boundary_k_mean": k_contour_mean,
+            "boundary_k_std": k_contour_std ,
+            "boundary_k_median": k_contour_median,
+            "boundary_k_min": k_contour_min,
+            "boundary_k_max": k_contour_max,
+            "boundary_angles_mean": np.nanmean(angles_deg),
+            "boundary_angles_median": np.nanmedian(angles_deg),
+            "boundary_angles_std": np.nanstd(angles_deg),
+            "boundary_angles_min": np.nanmin(angles_deg),
+            "boundary_angles_max": np.nanmax(angles_deg),
+        })
+
+        basin_traces.append({
+            "label": label,
+            "pts": pts,
+            "k_values": k_values,
+            "angles_deg": angles_deg,
+            "H": test_feature,
+        })
+    
+    pd.DataFrame(results).to_csv(snakemake.output.results_tsv, sep="\t", index=False)
+
+    # ---- plots globaux : une figure par métrique ----
+
+    all_pts = np.vstack([t["pts"] for t in basin_traces])
+    all_lab = np.concatenate([[t["label"]] * len(t["pts"]) for t in basin_traces])
+    hover = [f"basin {l}" for l in all_lab]
+
+    plot = splt.plot_mesh(
+        {
+            "vertices": white_mesh.vertices,
+            "faces": white_mesh.faces,
+        },
+        {
+            "values": None,
+            "mode": "vertex",
+        },
+        None,
+        caption=False,
+    )
+
+    edge_vertices = white_mesh.vertices[white_mesh.edges_unique]
+    coords = np.full((len(edge_vertices), 3, 3), np.nan)
+    coords[:, :2, :] = edge_vertices
+
+    plot.add_trace(
+        go.Scatter3d(
+            x=coords[:, :, 0].ravel(),
+            y=coords[:, :, 1].ravel(),
+            z=coords[:, :, 2].ravel(),
+            mode="lines",
+            line={
+                "color": "black",
+                "width": 1,
+            },
+            showlegend=False,
+        )
+    )
+
+    # Plot 1 : courbure H
+    plot_curv = go.Figure(plot)
+    plot_curv.add_trace(
+        go.Scatter3d(
+            x=all_pts[:, 0],
+            y=all_pts[:, 1],
+            z=all_pts[:, 2],
+            mode="markers",
+            marker=dict(
+                size=4,
+                color=np.concatenate([t["H"] for t in basin_traces]),
+                colorscale="RdBu_r",
+                cmid=0,
+                colorbar=dict(title="H"),
+            ),
+            text=hover,
+            hoverinfo="text+x+y+z",
+            showlegend=False,
+        )
+    )
+    plot_curv.write_html(snakemake.output.curv_plot)
+    print(f"curve plot saved: {snakemake.output.curv_plot}")
+
+    # Plot 2 : angles du contour
+    plot_angle = go.Figure(plot)
+    plot_angle.add_trace(
+        go.Scatter3d(
+            x=all_pts[:, 0],
+            y=all_pts[:, 1],
+            z=all_pts[:, 2],
+            mode="markers",
+            marker=dict(
+                size=4,
+                color=np.concatenate([t["angles_deg"] for t in basin_traces]),
+                colorscale="Turbo",
+                colorbar=dict(title="angle (°)"),
+            ),
+            text=hover,
+            hoverinfo="text+x+y+z",
+            showlegend=False,
+        )
+    )
+    plot_angle.write_html(snakemake.output.angles_plot)
+    print(f"angles plot saved: {snakemake.output.angles_plot}")
+
+    # Plot 3 : k moyen
+    plot_k = go.Figure(plot)
+    plot_k.add_trace(
+        go.Scatter3d(
+            x=all_pts[:, 0],
+            y=all_pts[:, 1],
+            z=all_pts[:, 2],
+            mode="markers",
+            marker=dict(
+                size=4,
+                color=np.concatenate([t["k_values"] for t in basin_traces]),
+                colorscale="Turbo",
+                colorbar=dict(title="k (mean)"),
+            ),
+            text=hover,
+            hoverinfo="text+x+y+z",
+            showlegend=False,
+        )
+    )
+    plot_k.write_html(snakemake.output.k_plot)
+    print(f"k plot saved: {snakemake.output.k_plot}")

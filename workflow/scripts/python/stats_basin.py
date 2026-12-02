@@ -138,7 +138,7 @@ def closed_mesh(open_obj, closed_obj):
     return surf
 
 
-def elongation_boundary(surf_closed):
+def elongation_boundary(surf_closed, open_obj, closed_obj):
     """
     ER = diamètre du cercle de même aire / Lmax, calculé sur la fermeture.
     ==> contour
@@ -147,12 +147,13 @@ def elongation_boundary(surf_closed):
     # Lmax : distance maximale entre deux sommets de l'enveloppe convexe
     surf_convex = surf_closed.convex_hull
     Lmax = pdist(surf_convex.vertices).max()
-    area_closed = surf_closed.area
+    #area_closed = surf_closed.area
+    area_closed = closed_obj.area - open_obj.area
 
     return 2 * np.sqrt(area_closed / np.pi) / Lmax
 
 
-def sinuosity(open_obj, surf_closed):
+def sinuosity(open_obj, surf_closed, closed_obj):
     """
     P / (2*sqrt(pi*A)) : 1 pour un cercle, > 1 sinon.
     P = périmètre du bord du mesh ouvert, A = aire de la fermeture.
@@ -160,7 +161,8 @@ def sinuosity(open_obj, surf_closed):
     """
 
     P = perimeter(open_obj)
-    A = surf_closed.area
+    #A = surf_closed.area
+    A = closed_obj.area - open_obj.area
 
     return P / (2 * np.sqrt(np.pi * A))
 
@@ -502,6 +504,128 @@ def length(solver, global_to_local, vertices, u, v, cache):
     return d
 
 
+def _face_components(adj, face_mask, n_faces):
+    """Composantes connexes (par arête partagée) des faces sélectionnées."""
+    keep = face_mask[adj[:, 0]] & face_mask[adj[:, 1]]
+
+    G = nx.Graph()
+    G.add_nodes_from(np.flatnonzero(face_mask))
+    G.add_edges_from(adj[keep])
+
+    lab = np.full(n_faces, -1, dtype=int)
+    for k, comp in enumerate(nx.connected_components(G)):
+        lab[list(comp)] = k
+    return lab
+
+
+def clean_region(mesh, region):
+    """
+    À partir d'un masque de sommets `region` :
+    1. garde la plus grande composante connexe de faces,
+    2. remplit les trous internes (composantes du complémentaire autres que la plus grande).
+    Retourne un nouveau masque de sommets, ou None si région vide.
+    """
+    faces = mesh.faces
+    adj = mesh.face_adjacency
+    n_faces = len(faces)
+
+    inside = region[faces].all(axis=1)
+    if not inside.any():
+        return None
+
+    # 1. plus grande composante du bassin
+    lab = _face_components(adj, inside, n_faces)
+    ids, counts = np.unique(lab[inside], return_counts=True)
+    inside = inside & (lab == ids[counts.argmax()])
+
+    # 2. trous : le complémentaire a une grande composante ("dehors"),
+    #    toutes les autres sont des trous à rattacher au bassin
+    outside = ~inside
+    lab_o = _face_components(adj, outside, n_faces)
+    ids, counts = np.unique(lab_o[outside], return_counts=True)
+    if len(ids) > 1:
+        inside = ~(outside & (lab_o == ids[counts.argmax()]))
+
+    new_region = np.zeros(len(mesh.vertices), dtype=bool)
+    new_region[np.unique(faces[inside])] = True
+    return new_region
+
+
+def angle_contour(solver, global_to_local, vertices, contour, cache=None):
+    """
+    Angle de déviation moyen de chaque sommet i du contour, en considérant
+    toutes les combinaisons possibles (p, r) de sommet précédent et suivant.
+
+    Pour chaque paire, les côtés du triangle (p, i, r) sont les distances
+    géodésiques du solveur : a = d(p, i), b = d(i, r), c = d(p, r).
+        cos(theta) = (a² + b² - c²) / (2ab)
+    Déviation = 180° - theta (0° = ligne droite).
+
+    Aucun sommet n'est effectivement supprimé.
+
+    Retourne :
+        angle_mean : tableau de taille n (degrés), aligné sur le contour,
+        puis moyenne, écart-type, médiane, min, max de ce tableau.
+    """
+
+    if cache is None:
+        cache = {}
+
+    n = len(contour)
+
+    if n < 3:
+        return np.full(n, np.nan), np.nan, np.nan, np.nan, np.nan, np.nan
+
+    # Matrice des distances géodésiques entre tous les sommets.
+    D = geodesic_matrix(
+        solver, global_to_local, vertices, contour, cache
+    )
+
+    angle_mean = np.full(n, np.nan)
+
+    for i in range(n):
+
+        # Sommets candidats (tous sauf i), avec des distances valides à i.
+        idx = np.array([j for j in range(n) if j != i and np.isfinite(D[i, j]) and D[i, j] > 0])
+        if len(idx) < 2:
+            continue
+
+        # Toutes les paires (p, r) avec p < r.
+        pa, ra = np.triu_indices(len(idx), k=1)
+        p, r = idx[pa], idx[ra]
+
+        a = D[p, i]
+        b = D[i, r]
+        c = D[p, r]
+
+        ok = np.isfinite(c)
+        if not ok.any():
+            continue
+        a, b, c = a[ok], b[ok], c[ok]
+
+        # Même limitation que dans le DCE (inégalité triangulaire).
+        c = np.minimum(c, a + b)
+
+        cos = (a**2 + b**2 - c**2) / (2 * a * b)
+        theta = np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))
+
+        angle_mean[i] = np.mean(180.0 - theta)
+
+    valid = angle_mean[np.isfinite(angle_mean)]
+    if len(valid) == 0:
+        return angle_mean, np.nan, np.nan, np.nan, np.nan, np.nan
+
+    return (
+        angle_mean,
+        np.mean(valid),
+        np.std(valid),
+        np.median(valid),
+        np.min(valid),
+        np.max(valid),
+    )
+
+
+
 if __name__ == "__main__":
 
     white_mesh = sio.load_mesh(snakemake.input.white_gii)
@@ -536,22 +660,27 @@ if __name__ == "__main__":
     for label, df_b in df_dce.groupby("basin"):
         label = int(label)
 
-        if label == 0:
+        if label <= 0:
             continue
 
         print(f"LABEL: {label}")
 
-
         # Même région que dans compute_dce
         threshold = float(df_b["dpf_threshold"].iloc[0])
         region = (basins == label) & (dpf_star >= threshold)
-        indices = np.flatnonzero(region)
+        region = clean_region(white_mesh, region)
+        if region is None:
+            print(f"basin {label}: région vide, ignoré")
+            continue
 
+        indices = np.flatnonzero(region)
         basin = build_submesh(white_mesh, indices)
-        closed_basin, nb_verts_added = stop.close_mesh(basin)
-        trimesh.repair.fix_normals(closed_basin)
+        trimesh.repair.fix_normals(basin)
         print(basin.is_watertight)
 
+        closed_basin, nb_verts_added = stop.close_mesh(basin)
+        trimesh.repair.fix_normals(closed_basin)
+        trimesh.repair.fill_holes(closed_basin)
         print(closed_basin.is_watertight, closed_basin.is_winding_consistent, closed_basin.volume, closed_basin.area)
 
         #solveur potpourri3d
@@ -572,27 +701,48 @@ if __name__ == "__main__":
 
         ###MÉTRIQUES AU NIVEAU DU BASSIN
         basin_area = basin.area
-        basin_vol = closed_basin.volume
+        #basin_vol = closed_basin.volume
         basin_hull = basin.convex_hull
         closed_basin_hull = closed_basin.convex_hull
 
-        elongation, flatness = inertia_shape(closed_basin)
-        basin_sphericity = sphericity(closed_basin.volume, closed_basin.area)
-        basin_convexity = convexity(closed_basin.volume, closed_basin_hull.volume)
+        #elongation, flatness = inertia_shape(closed_basin)
+        #basin_sphericity = sphericity(closed_basin.volume, closed_basin.area)
+        #basin_convexity = convexity(closed_basin.volume, closed_basin_hull.volume)
         basin_curvature_distrib = curvature(basin, white_mesh, indices, PrincipalCurvatures=PC)
 
         ###MÉTRIQUES AU NIVEAU DU CONTOUR
         surf_closed = closed_mesh(basin, closed_basin)
         contour_perimeter = perimeter(basin)
-        contour_area = surf_closed.area
-        contour_elongation = elongation_boundary(surf_closed)
-        contour_sinuosity = sinuosity(basin, surf_closed)
+        #contour_area = surf_closed.area
+        contour_area = closed_basin.area - basin.area
+        contour_elongation = elongation_boundary(surf_closed, basin, closed_basin)
+        contour_sinuosity = sinuosity(basin, surf_closed, closed_basin)
         angles = curv_boundary(basin)
         tc = angles.sum()
         contour_tc = np.degrees(tc)
-        angles_deg = np.degrees(angles)
+        #angles_deg = np.degrees(angles)
+
+        angles_deg, angles_mean, angles_std, angles_median, angles_min, angles_max = angle_contour(
+            solver,
+            global_to_local,
+            white_mesh.vertices,
+            contour
+        )
 
         contour_curvature_distrib, test_feature = boundary_curvature(basin, PC, indices)
+
+        # CALCUL DES MÉTRIQUES QUI ONT BESOINS DU VOLUME
+        closed_ok = closed_basin.is_watertight
+        if closed_ok:
+            if closed_basin.volume < 0:
+                closed_basin.invert()
+            basin_vol = closed_basin.volume
+            elongation, flatness = inertia_shape(closed_basin)
+            basin_sphericity = sphericity(basin_vol, closed_basin.area)
+            basin_convexity = convexity(basin_vol, closed_basin_hull.volume)
+        else:
+            print(f"basin {label}: mesh fermé non watertight, métriques volumiques = nan")
+            basin_vol = elongation = flatness = basin_sphericity = basin_convexity = np.nan
 
         results.append({
             "method": "DCE",
@@ -630,11 +780,11 @@ if __name__ == "__main__":
             "boundary_k_median": k_contour_median,
             "boundary_k_min": k_contour_min,
             "boundary_k_max": k_contour_max,
-            "boundary_angles_mean": np.nanmean(angles_deg),
-            "boundary_angles_median": np.nanmedian(angles_deg),
-            "boundary_angles_std": np.nanstd(angles_deg),
-            "boundary_angles_min": np.nanmin(angles_deg),
-            "boundary_angles_max": np.nanmax(angles_deg),
+            "boundary_angles_mean": angles_mean,
+            "boundary_angles_median": angles_median,
+            "boundary_angles_std": angles_std,
+            "boundary_angles_min": angles_min,
+            "boundary_angles_max": angles_max,
         })
 
         basin_traces.append({
@@ -651,8 +801,8 @@ if __name__ == "__main__":
 
     all_pts = np.vstack([t["pts"] for t in basin_traces])
     all_lab = np.concatenate([[t["label"]] * len(t["pts"]) for t in basin_traces])
-    hover = [f"basin {l}" for l in all_lab]
 
+    # --- création de la figure de base (à garder !) ---
     plot = splt.plot_mesh(
         {
             "vertices": white_mesh.vertices,
@@ -676,77 +826,87 @@ if __name__ == "__main__":
             y=coords[:, :, 1].ravel(),
             z=coords[:, :, 2].ravel(),
             mode="lines",
-            line={
-                "color": "black",
-                "width": 1,
-            },
+            line={"color": "black", "width": 1},
             showlegend=False,
         )
     )
 
-    # Plot 1 : courbure H
-    plot_curv = go.Figure(plot)
-    plot_curv.add_trace(
-        go.Scatter3d(
-            x=all_pts[:, 0],
-            y=all_pts[:, 1],
-            z=all_pts[:, 2],
-            mode="markers",
-            marker=dict(
-                size=4,
-                color=np.concatenate([t["H"] for t in basin_traces]),
-                colorscale="RdBu_r",
-                cmid=0,
-                colorbar=dict(title="H"),
-            ),
-            text=hover,
-            hoverinfo="text+x+y+z",
-            showlegend=False,
-        )
-    )
-    plot_curv.write_html(snakemake.output.curv_plot)
-    print(f"curve plot saved: {snakemake.output.curv_plot}")
+    # --- ensuite seulement : specs + boucle des plots ---
+    
+    # Plot 1 : courbure H / Plot 2 : angles / Plot 3 : k moyen
+    # Couleur = valeur normalisée par bassin, graduation = plage physique
+    specs = [
+        # (clé, titre, colorscale, symétrique autour de 0, fichier de sortie)
+        ("H", "H", "RdBu_r", True, snakemake.output.curv_plot),
+        ("angles_deg", "angle (°)", "Turbo", False, snakemake.output.angles_plot),
+        ("k_values", "k (mean)", "Turbo", False, snakemake.output.k_plot),
+    ]
 
-    # Plot 2 : angles du contour
-    plot_angle = go.Figure(plot)
-    plot_angle.add_trace(
-        go.Scatter3d(
-            x=all_pts[:, 0],
-            y=all_pts[:, 1],
-            z=all_pts[:, 2],
-            mode="markers",
-            marker=dict(
-                size=4,
-                color=np.concatenate([t["angles_deg"] for t in basin_traces]),
-                colorscale="Turbo",
-                colorbar=dict(title="angle (°)"),
-            ),
-            text=hover,
-            hoverinfo="text+x+y+z",
-            showlegend=False,
-        )
-    )
-    plot_angle.write_html(snakemake.output.angles_plot)
-    print(f"angles plot saved: {snakemake.output.angles_plot}")
+    for key, title, colorscale, symmetric, out_path in specs:
 
-    # Plot 3 : k moyen
-    plot_k = go.Figure(plot)
-    plot_k.add_trace(
-        go.Scatter3d(
-            x=all_pts[:, 0],
-            y=all_pts[:, 1],
-            z=all_pts[:, 2],
-            mode="markers",
-            marker=dict(
-                size=4,
-                color=np.concatenate([t["k_values"] for t in basin_traces]),
-                colorscale="Turbo",
-                colorbar=dict(title="k (mean)"),
-            ),
-            text=hover,
-            hoverinfo="text+x+y+z",
-            showlegend=False,
+        # bornes physiques de chaque bassin
+        if symmetric:
+            hi = np.array([np.nanmax(np.abs(t[key])) for t in basin_traces], dtype=float)
+            lo = -hi
+            cmin, cmax = -1, 1
+        else:
+            lo = np.array([np.nanmin(t[key]) for t in basin_traces], dtype=float)
+            hi = np.array([np.nanmax(t[key]) for t in basin_traces], dtype=float)
+            cmin, cmax = 0, 1
+
+        # valeurs normalisées par bassin + hover avec valeurs physiques
+        colors = []
+        hover_k = []
+        for t, l, h in zip(basin_traces, lo, hi):
+            v = np.asarray(t[key], dtype=float)
+            if symmetric:
+                norm = v / h if h > 0 else np.zeros_like(v)
+            else:
+                norm = (v - l) / (h - l) if h > l else np.zeros_like(v)
+            colors.append(norm)
+            hover_k += [
+                f"basin {t['label']}<br>{title} = {x:.3g}"
+                f"<br>normalisé = {n:.2f}"
+                f"<br>plage bassin : [{l:.3g}, {h:.3g}]"
+                for x, n in zip(v, norm)
+            ]
+        colors = np.concatenate(colors)
+
+        # graduation : plage des valeurs physiques pour chaque niveau de couleur
+        tickvals = np.linspace(cmin, cmax, 5)
+        ticktext = []
+        for p in tickvals:
+            vals = p * hi if symmetric else lo + p * (hi - lo)
+            a, b = np.nanmin(vals), np.nanmax(vals)
+            if np.isclose(a, b):
+                ticktext.append(f"{p:+.1f} : {a:.2g}")
+            else:
+                ticktext.append(f"{p:+.1f} : [{a:.2g} ; {b:.2g}]")
+
+        fig = go.Figure(plot)
+        fig.add_trace(
+            go.Scatter3d(
+                x=all_pts[:, 0],
+                y=all_pts[:, 1],
+                z=all_pts[:, 2],
+                mode="markers",
+                marker=dict(
+                    size=4,
+                    color=colors,
+                    colorscale=colorscale,
+                    cmin=cmin,
+                    cmax=cmax,
+                    colorbar=dict(
+                        title=f"{title}<br>(normalisé par bassin)",
+                        tickmode="array",
+                        tickvals=tickvals,
+                        ticktext=ticktext,
+                    ),
+                ),
+                text=hover_k,
+                hoverinfo="text+x+y+z",
+                showlegend=False,
+            )
         )
-    )
-    plot_k.write_html(snakemake.output.k_plot)
-    print(f"k plot saved: {snakemake.output.k_plot}")
+        fig.write_html(out_path)
+        print(f"{key} plot saved: {out_path}")

@@ -205,6 +205,56 @@ def inertia_shape(closed_obj):
     return elongation, flatness
 
 
+def shape_fractions(PC):
+    """
+    PC : (2, n) courbures principales des sommets (bassin ou contour).
+    Retourne les fractions de classes de shapeIndex et de signe de K et H.
+
+    -shapeIndex (Koenderink & van Doorn) : variable de type catégoriel
+      codée en continu (cuvette, vallée, selle, crête, dôme). Sa distribution
+      est souvent multimodale, donc sa moyenne est peu interprétable : une
+      moyenne proche de 0 peut venir de 50 % de cuvettes et 50 % de dômes.
+      Les fractions par classe décrivent directement la composition en
+      formes de la région.
+    - Courbure gaussienne K = k1 * k2 : seul son signe a un sens géométrique
+      clair (K > 0 : dôme ou cuvette, K < 0 : selle). Sa valeur est bruitée
+      et à queues lourdes, donc la fraction de K > 0 / K < 0 est plus stable
+      que sa moyenne ou sa médiane.
+    - Courbure moyenne H = (k1 + k2) / 2 : la fraction de H > 0 / H < 0 donne
+      la proportion de surface convexe / concave (selon l'orientation des
+      normales).
+
+    Ces fractions sont sans unité et ne dépendent pas de la taille de la
+    région : elles sont comparables entre bassins et entre sujets sans
+    normalisation. Elles s'appliquent aussi bien au bassin (tous ses sommets)
+    qu'au contour (sommets du bord).
+    """
+    KOENDERINK_CLASSES = {
+        "cup":    (-1.0,  -5/8),
+        "trough": (-5/8,  -3/8),
+        "saddle": (-3/8,   3/8),
+        "ridge":  ( 3/8,   5/8),
+        "cap":    ( 5/8,   1.0),
+    }
+    k1, k2 = PC
+    K = k1 * k2
+    H = 0.5 * (k1 + k2)
+    SI, _ = scurv.decompose_curvature(PC)
+
+    out = {}
+    for name, (lo, hi) in KOENDERINK_CLASSES.items():
+        # la dernière classe inclut la borne haute (SI = 1)
+        in_class = (SI >= lo) & ((SI <= hi) if name == "cap" else (SI < hi))
+        out[f"frac_{name}"] = np.mean(in_class)
+
+    out["gaussian_curv_pos"] = np.mean(K > 0)
+    out["gaussian_curv_neg"] = np.mean(K < 0)
+    out["mean_curv_pos"] = np.mean(H > 0)
+    out["mean_curv_neg"] = np.mean(H < 0)
+    return out
+
+
+
 def curvature(open_obj, mesh, indices, PrincipalCurvatures=None):
     """
     Statistiques de courbure de open_obj, estimées par sommet avec slam
@@ -238,17 +288,20 @@ def curvature(open_obj, mesh, indices, PrincipalCurvatures=None):
     mean_curv_* : H = (k1 + k2) / 2, normalisée par s (sans unité).
         Le signe indique le côté vers lequel la surface est bombée
         (convexe ou concave selon l'orientation des normales).
+        la fraction de H>0 / H<0 donne la proportion convexe/concave.
 
     gaussian_curv_* : K = k1 * k2, normalisée par s² (sans unité).
         K > 0 : dôme ou cuvette, K < 0 : selle, K ≈ 0 : plan ou cylindre.
+        Seul son signe a un sens géométrique clair (K>0 dôme/cuvette, K<0 selle)
 
     shapeIndex_* : indice de Koenderink & van Doorn, dans [-1, 1], sans unité.
         Type de forme indépendant de la taille : cuvette, vallée, selle,
         crête, dôme (signe selon la convention des normales, à vérifier
-        sur une sphère).
+        sur une sphère). (cuvette, vallée, selle, crête, dôme).
 
     ==> basin
     """
+
     ###########################################################################
     # Estimations of principal curvatures (sur le mesh complet)
     if PrincipalCurvatures is None:
@@ -682,6 +735,7 @@ if __name__ == "__main__":
         trimesh.repair.fix_normals(closed_basin)
         trimesh.repair.fill_holes(closed_basin)
         print(closed_basin.is_watertight, closed_basin.is_winding_consistent, closed_basin.volume, closed_basin.area)
+        
 
         #solveur potpourri3d
         solver, global_to_local = build_geodesic_solver(
@@ -743,6 +797,9 @@ if __name__ == "__main__":
         else:
             print(f"basin {label}: mesh fermé non watertight, métriques volumiques = nan")
             basin_vol = elongation = flatness = basin_sphericity = basin_convexity = np.nan
+        
+        basin_shape = shape_fractions(PC[:, indices])
+        contour_shape = shape_fractions(PC[:, indices[loop]])
 
         results.append({
             "method": "DCE",
@@ -756,7 +813,7 @@ if __name__ == "__main__":
             "dpf_threshold": threshold,
             "basin_area": basin_area,
             "basin_volume": basin_vol,
-            "basin_packing": packing(basin.area, basin_hull.area),
+            "basin_packing": packing(closed_basin.area, closed_basin_hull.area),
             "basin_elongation": elongation,
             "basin_flatness": flatness,
             "basin_sphericity": basin_sphericity,
@@ -765,6 +822,7 @@ if __name__ == "__main__":
             "basin_mean_curv": [basin_curvature_distrib["mean_curv_median"], basin_curvature_distrib["mean_curv_mean"], basin_curvature_distrib["mean_curv_std"]],
             "basin_gaussian_curv": [basin_curvature_distrib["gaussian_curv_median"], basin_curvature_distrib["gaussian_curv_mean"], basin_curvature_distrib["gaussian_curv_std"]],
             "basin_shapeIndex": [basin_curvature_distrib["shapeIndex_median"], basin_curvature_distrib["shapeIndex_mean"], basin_curvature_distrib["shapeIndex_std"]],
+            **{f"basin_{k}": v for k, v in basin_shape.items()},
             "boundary_area": contour_area,
             "boundary_perimeter": contour_perimeter,
             "boundary_elongation": contour_elongation,
@@ -775,6 +833,7 @@ if __name__ == "__main__":
             "boundary_H_curvature": [contour_curvature_distrib["H_median"], contour_curvature_distrib["H_mean"], contour_curvature_distrib["H_std"], contour_curvature_distrib["H_min"], contour_curvature_distrib["H_max"]],
             "boundary_n_max": contour_curvature_distrib["n_maxima"],
             "boundary_n_min": contour_curvature_distrib["n_minima"],
+            **{f"boundary_{k}": v for k, v in contour_shape.items()},
             "boundary_k_mean": k_contour_mean,
             "boundary_k_std": k_contour_std ,
             "boundary_k_median": k_contour_median,
@@ -837,7 +896,7 @@ if __name__ == "__main__":
     # Couleur = valeur normalisée par bassin, graduation = plage physique
     specs = [
         # (clé, titre, colorscale, symétrique autour de 0, fichier de sortie)
-        ("H", "H", "RdBu_r", True, snakemake.output.curv_plot),
+        ("H", "H", "Portland", True, snakemake.output.curv_plot),
         ("angles_deg", "angle (°)", "Turbo", False, snakemake.output.angles_plot),
         ("k_values", "k (mean)", "Turbo", False, snakemake.output.k_plot),
     ]

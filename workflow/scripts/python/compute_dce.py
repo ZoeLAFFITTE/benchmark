@@ -218,6 +218,53 @@ def dce(white_mesh, boundary, region, n_keep=20, seed=0):
     return np.asarray(contour, dtype=int)
 
 
+def _face_components(adj, face_mask, n_faces):
+    """Composantes connexes (par arête partagée) des faces sélectionnées."""
+    keep = face_mask[adj[:, 0]] & face_mask[adj[:, 1]]
+
+    G = nx.Graph()
+    G.add_nodes_from(np.flatnonzero(face_mask))
+    G.add_edges_from(adj[keep])
+
+    lab = np.full(n_faces, -1, dtype=int)
+    for k, comp in enumerate(nx.connected_components(G)):
+        lab[list(comp)] = k
+    return lab
+
+
+def clean_region(mesh, region):
+    """
+    À partir d'un masque de sommets `region` :
+    1. garde la plus grande composante connexe de faces,
+    2. remplit les trous internes (composantes du complémentaire autres que la plus grande).
+    Retourne un nouveau masque de sommets, ou None si région vide.
+    """
+    faces = mesh.faces
+    adj = mesh.face_adjacency
+    n_faces = len(faces)
+
+    inside = region[faces].all(axis=1)
+    if not inside.any():
+        return None
+
+    # 1. plus grande composante du bassin
+    lab = _face_components(adj, inside, n_faces)
+    ids, counts = np.unique(lab[inside], return_counts=True)
+    inside = inside & (lab == ids[counts.argmax()])
+
+    # 2. trous : le complémentaire a une grande composante ("dehors"),
+    #    toutes les autres sont des trous à rattacher au bassin
+    outside = ~inside
+    lab_o = _face_components(adj, outside, n_faces)
+    ids, counts = np.unique(lab_o[outside], return_counts=True)
+    if len(ids) > 1:
+        inside = ~(outside & (lab_o == ids[counts.argmax()]))
+
+    new_region = np.zeros(len(mesh.vertices), dtype=bool)
+    new_region[np.unique(faces[inside])] = True
+    return new_region
+
+
 if __name__ == "__main__":
 
     white_mesh = sio.load_mesh(snakemake.input.white_gii)
@@ -246,14 +293,22 @@ if __name__ == "__main__":
 
         # Adaptation de la région au DPF
         threshold = np.quantile(dpf_star[indices], 0.25)
-        indices = indices[dpf_star[indices] >= threshold]
 
-        # Reconstruction du masque binaire filtré
+        # Masque binaire filtré
         region = np.zeros(n_vertices, dtype=bool)
-        region[indices] = True
+        region[indices[dpf_star[indices] >= threshold]] = True
 
-        # Extraction de la bordure
-        boundary = utils.get_basin_borders(white_mesh, indices,)
+        # Nettoyage : plus grande composante + trous remplis
+        region = clean_region(white_mesh, region)
+        if region is None:
+            continue
+
+        indices = np.flatnonzero(region)   # indices recalculés après nettoyage
+        if len(indices) < 3:
+            continue
+
+        # Extraction de la bordure (sur la région nettoyée)
+        boundary = utils.get_basin_borders(white_mesh, indices)
         n_boundary = len(boundary)
 
         if n_boundary < 3:

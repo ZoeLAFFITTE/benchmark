@@ -633,7 +633,7 @@ rule compute_stats_basin:
         curv_plot = COMMON.plots.subject_common.curv_plot,
         angles_plot = COMMON.plots.subject_common.angles_plot,
         k_plot = COMMON.plots.subject_common.k_plot,
-        # closed_plot = COMMON.plots.subject_common.closed_plot,
+        #closed_plot = COMMON.plots.subject_common.basin_plot,
         results_tsv = COMMON.statistics.subject.stats_basin
 
     log: COMMON.logs.plots.curv_plot

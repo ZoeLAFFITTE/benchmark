@@ -1,34 +1,78 @@
 import numpy as np
 import pandas as pd
 import networkx as nx
+import trimesh
 import potpourri3d as pp3d
 import slam.io as sio
 import slam.vertex_voronoi as svv
-from slam.mesh import Mesh
 import utils
 
 
-def build_submesh(vertices, faces, region):
-    """Sous-maillage du bassin (indices locaux) : graphe, aire de Voronoï,
-    table global -> local, solveur heat method (identique à compute_dce)."""
-    f = faces[region[faces].all(axis=1)]
-    used = np.unique(f)
-    g2l = np.full(len(vertices), -1, dtype=int)
-    g2l[used] = np.arange(len(used))
 
-    mesh = Mesh(vertices=vertices[used], faces=g2l[f], process=False)
-    area = svv.vertex_voronoi(mesh).ravel()
+def build_submesh(mesh, indices, pro=False):
+    """
+    Construit un sous-maillage à partir d'une sélection de vertices.
 
-    e = mesh.edges_unique
-    w = np.linalg.norm(mesh.vertices[e[:, 0]] - mesh.vertices[e[:, 1]], axis=1)
-    G = nx.Graph()
-    G.add_weighted_edges_from(zip(e[:, 0].tolist(), e[:, 1].tolist(), w.tolist()))
+    Retourne :
+        submesh : sous-maillage trimesh
+        G       : graphe pondéré du sous-maillage
+        area    : aires de Voronoï des vertices
+        g2l     : mapping global -> local
+        l2g     : mapping local -> global
+        solver  : solveur Heat Method
+    """
 
-    solver = pp3d.MeshHeatMethodDistanceSolver(
-        np.asarray(mesh.vertices, dtype=np.float64),
-        np.asarray(mesh.faces, dtype=np.int32),
+    indices = np.asarray(indices, dtype=int)
+
+    # Mapping global -> local
+    g2l = np.full(len(mesh.vertices), -1, dtype=int)
+    g2l[indices] = np.arange(len(indices))
+
+    # Extraction des vertices
+    vertices = mesh.vertices[indices]
+
+    # Conservation uniquement des faces entièrement incluses
+    faces = [
+        [g2l[v] for v in face]
+        for face in mesh.faces
+        if np.all(g2l[face] >= 0)
+    ]
+
+    faces = np.asarray(faces, dtype=int)
+
+    submesh = trimesh.Trimesh(
+        vertices=vertices,
+        faces=faces,
+        process=pro
     )
-    return G, area, g2l, solver
+
+    # Mapping local -> global
+    l2g = indices.copy()
+
+    # Aires de Voronoï
+    area = svv.vertex_voronoi(submesh).ravel()
+
+    # Graphe pondéré
+    edges = submesh.edges_unique
+
+    weights = np.linalg.norm(
+        submesh.vertices[edges[:, 0]] -
+        submesh.vertices[edges[:, 1]],
+        axis=1
+    )
+
+    G = nx.Graph()
+    G.add_weighted_edges_from(
+        zip(edges[:, 0], edges[:, 1], weights)
+    )
+
+    # Solveur Heat Method
+    solver = pp3d.MeshHeatMethodDistanceSolver(
+        np.asarray(submesh.vertices, dtype=np.float64),
+        np.asarray(submesh.faces, dtype=np.int32)
+    )
+
+    return submesh, G, area, g2l, l2g, solver
 
 
 def get_path(G, solver, u, v, dist_cache, path_cache):
@@ -152,21 +196,43 @@ if __name__ == "__main__":
     results = []
 
     for label, df_b in df_dce.groupby("basin"):
+
         label = int(label)
 
-        # Même région que dans compute_dce
+        if label <= 0:
+            continue
+
+        print(f"LABEL: {label}")
+
+        # Même région que dans compute_dce et basins_stats
         threshold = float(df_b["dpf_threshold"].iloc[0])
+
         region = (basins == label) & (dpf_star >= threshold)
         region = clean_region(white_mesh, region)
+
         if region is None:
             continue
 
+        # Indices globaux des vertices sélectionnés
         indices = np.flatnonzero(region)
+
         if len(indices) < 3:
             continue
 
-        G, area, g2l, solver = build_submesh(vertices, faces, region)
+        # Construction du sous-maillage
+        basin, G, area, g2l, l2g, solver = build_submesh(
+            white_mesh,
+            indices
+        )
+
         total_area = area.sum()
+
+        print(
+            f"Basin {label}: "
+            f"{len(basin.vertices)} vertices, "
+            f"{len(basin.faces)} faces, "
+            f"area = {total_area:.3f}"
+        )
 
         border = g2l[utils.get_basin_borders(white_mesh, indices)]
         border_set = set(border[border >= 0].tolist())

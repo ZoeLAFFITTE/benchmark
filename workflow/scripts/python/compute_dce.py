@@ -1,4 +1,5 @@
 import os
+import trimesh
 import networkx as nx
 import numpy as np
 import pandas as pd
@@ -10,166 +11,252 @@ import slam.texture as stex
 import slam.plot as splt
 
 
-def build_graph(vertices, faces, region):
-    """Arêtes du maillage entre sommets de l'objet (sert UNIQUEMENT aux distances)."""
-    e = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    e = e[region[e].all(1)]
-    w = np.linalg.norm(vertices[e[:, 0]] - vertices[e[:, 1]], axis=1)
-    G = nx.Graph()
-    G.add_weighted_edges_from(zip(e[:, 0].tolist(), e[:, 1].tolist(), w.tolist()))
-    return G
-
-
-def order_border(vertices, G, border, rng):
+def build_graph(mesh):
     """
-    Ordonne TOUS les sommets de bordure en un seul contour.
-    Départ aléatoire, puis de proche en proche : on suit d'abord les voisins
-    du maillage restés dans la bordure ; s'il n'y en a plus (bordure non
-    simple, pont, impasse), on saute au sommet de bordure restant le plus
-    proche (distance euclidienne).
-    L'ordre obtenu permet de parcourir les sommets successivement.
+    Construit le graphe topologique pondéré d'un maillage.
+
+    Les nœuds correspondent aux sommets locaux et les poids
+    des arêtes à leurs longueurs euclidiennes.
     """
-    border = np.asarray(border, dtype=int)
-    remaining = set(border.tolist())
 
-    cur = int(rng.choice(border))
-    contour = [cur]
-    remaining.discard(cur)
+    vertices = np.asarray(mesh.vertices, dtype=np.float64)
+    faces = np.asarray(mesh.faces, dtype=np.int32)
 
-    def dist(a, b):
-        return np.linalg.norm(vertices[a] - vertices[b])
+    edges = np.vstack([
+        faces[:, [0, 1]],
+        faces[:, [1, 2]],
+        faces[:, [2, 0]]
+    ])
+
+    edges = np.unique(np.sort(edges, axis=1), axis=0)
+
+    edge_lengths = np.linalg.norm(
+        vertices[edges[:, 0]] - vertices[edges[:, 1]],
+        axis=1
+    )
+
+    graph = nx.Graph()
+    graph.add_nodes_from(range(len(vertices)))
+    graph.add_weighted_edges_from(
+        zip(edges[:, 0], edges[:, 1], edge_lengths)
+    )
+
+    return graph
+
+
+def build_submesh(mesh, indices, process=False):
+    """
+    Extrait un sous-maillage à partir d'une sélection de sommets.
+
+    Les sommets et les faces du sous-maillage utilisent une numérotation
+    locale. Deux tableaux permettent de convertir les indices entre
+    le maillage original et le sous-maillage.
+
+    Parameters
+    ----------
+    mesh : trimesh.Trimesh
+        Maillage original.
+
+    indices : array-like
+        Indices globaux des sommets à conserver.
+
+    process : bool, default=False
+        Active ou non le traitement automatique de Trimesh.
+
+    Returns
+    -------
+    submesh : trimesh.Trimesh
+        Sous-maillage extrait.
+
+    global_to_local : np.ndarray
+        Correspondance des indices globaux vers les indices locaux.
+        Les sommets non sélectionnés sont associés à -1.
+    """
+
+    # Correspondance inverse : indices globaux vers indices locaux
+    global_to_local = np.full(len(mesh.vertices), -1, dtype=int)
+    global_to_local[indices] = np.arange(len(indices))
+
+    # Conservation des faces dont tous les sommets appartiennent
+    # à la sélection
+    face_mask = (global_to_local[mesh.faces] >= 0).all(axis=1)
+
+    # Conversion des indices globaux en indices locaux
+    submesh_faces = global_to_local[mesh.faces[face_mask]]
+
+    # Construction du sous-maillage
+    submesh = trimesh.Trimesh(
+        vertices=mesh.vertices[indices],
+        faces=submesh_faces,
+        process=process
+    )
+
+    return submesh, global_to_local
+
+
+def order_border(vertices, graph, boundary, rng):
+    """
+    Ordonne les sommets de bordure pour former un contour unique.
+
+    Le parcours suit en priorité les voisins du graphe appartenant
+    à la bordure. Lorsqu'aucun voisin n'est disponible, le sommet
+    restant le plus proche spatialement est sélectionné.
+
+    Parameters
+    ----------
+    vertices : np.ndarray
+        Coordonnées des sommets du sous-maillage.
+
+    graph : nx.Graph
+        Graphe topologique du sous-maillage.
+
+    boundary : np.ndarray
+        Indices locaux des sommets de bordure.
+
+    rng : np.random.Generator
+        Générateur aléatoire utilisé pour choisir le sommet initial.
+
+    Returns
+    -------
+    contour : list
+        Indices locaux des sommets ordonnés.
+    """
+
+    boundary = np.asarray(boundary, dtype=int)
+    remaining = set(boundary.tolist())
+
+    # Initialisation aléatoire du contour
+    current = int(rng.choice(boundary))
+    contour = [current]
+    remaining.discard(current)
 
     while remaining:
-        nxt = [w for w in G[cur] if w in remaining] if cur in G else []
-        pool = nxt if nxt else remaining
-        cur = min(pool, key=lambda w: dist(cur, w))
-        contour.append(cur)
-        remaining.discard(cur)
+
+        # Sommets voisins encore présents dans la bordure
+        neighbors = [
+            vertex for vertex in graph[current]
+            if vertex in remaining
+        ] if current in graph else []
+
+        # Priorité aux voisins topologiques,
+        # sinon sélection du sommet spatialement le plus proche
+        candidates = neighbors if neighbors else remaining
+
+        current = min(
+            candidates,
+            key=lambda vertex: np.linalg.norm(
+                vertices[current] - vertices[vertex]
+            )
+        )
+
+        contour.append(current)
+        remaining.discard(current)
 
     return contour
 
 
-def build_geodesic_solver(vertices, faces, region):
+def geodesic(solver, u, v, cache):
     """
-    Construit un solveur géodésique Potpourri3D
-    sur toute la surface du bassin.
-    """
+    Calcule la distance géodésique entre deux sommets locaux
+    à l'aide de Potpourri3D.
 
-    # Sélection des triangles dont les trois sommets
-    # appartiennent au bassin.
-    face_mask = region[faces].all(axis=1)
-    faces_region = faces[face_mask]
-
-    # Récupération des sommets utilisés dans ces triangles.
-    used_vertices = np.unique(faces_region)
-
-    # Correspondance entre indices globaux et indices locaux.
-    global_to_local = np.full(len(vertices), -1, dtype=int)
-    global_to_local[used_vertices] = np.arange(len(used_vertices))
-
-    # Extraction des coordonnées des sommets du bassin.
-    vertices_region = vertices[used_vertices].astype(np.float64)
-
-    # Conversion des faces en indices locaux.
-    faces_local = global_to_local[faces_region].astype(np.int32)
-
-    # Création du solveur géodésique.
-    solver = pp3d.MeshHeatMethodDistanceSolver(
-        vertices_region,
-        faces_local
-    )
-
-    return solver, global_to_local
-
-
-def geodesic(solver, global_to_local, u, v, cache):
-    """
-    Distance géodésique entre deux sommets du bassin
-    avec Potpourri3D.
+    Les distances calculées depuis un sommet source sont mises
+    en cache pour éviter les calculs répétitifs.
     """
 
-    # Conversion des indices globaux en indices locaux.
-    u_local = global_to_local[u]
-    v_local = global_to_local[v]
+    if u not in cache:
+        cache[u] = solver.compute_distance(int(u))
 
-    # Vérification de l'appartenance au sous-maillage.
-    if u_local == -1 or v_local == -1:
-        return np.inf
-
-    # Calcul des distances depuis u si nécessaire.
-    if u_local not in cache:
-        cache[u_local] = solver.compute_distance(int(u_local))
-
-    # Distance géodésique entre u et v.
-    return float(cache[u_local][v_local])
+    return float(cache[u][v])
 
 
-def length(solver, global_to_local, vertices, u, v, cache):
+def length(solver, vertices, u, v, cache):
     """
-    Calcule la distance géodésique entre deux sommets.
+    Calcule la distance géodésique entre deux sommets locaux.
+
+    Si la distance géodésique n'est pas finie, utilise la
+    distance euclidienne comme solution de secours.
     """
 
-    d = geodesic(solver, global_to_local, u, v, cache)
+    distance = geodesic(solver, u, v, cache)
 
-    # Distance euclidienne de secours si aucun chemin géodésique
-    # valide n'est disponible.
-    if not np.isfinite(d):
-        return float(np.linalg.norm(vertices[u] - vertices[v]))
+    if not np.isfinite(distance):
+        distance = np.linalg.norm(vertices[u] - vertices[v])
 
-    return d
+    return float(distance)
 
 
-def vertex_cost(solver, global_to_local, vertices,
-                contour, seg_len, i, cache):
+def vertex_cost(solver, contour, segment_lengths, i, cache):
+    """
+    Calcule le coût de suppression d'un sommet du contour.
 
-    # Longueur du segment précédent.
-    a = seg_len[i - 1]
+    Le coût dépend des longueurs géodésiques des deux segments
+    adjacents et de la distance géodésique entre ses deux voisins.
 
-    # Longueur du segment suivant.
-    b = seg_len[i]
+    Returns
+    -------
+    cost : float
+        Coût de suppression du sommet.
 
-    # Distance géodésique entre les deux voisins du sommet i.
-    c = geodesic(
+    gap : float
+        Distance entre les deux voisins après suppression.
+    """
+
+    # Longueurs des segments adjacents
+    previous_length = segment_lengths[i - 1]
+    next_length = segment_lengths[i]
+
+    # Distance géodésique entre les deux voisins
+    previous_vertex = contour[i - 1]
+    next_vertex = contour[(i + 1) % len(contour)]
+
+    gap = geodesic(
         solver,
-        global_to_local,
-        contour[i - 1],
-        contour[(i + 1) % len(contour)],
+        previous_vertex,
+        next_vertex,
         cache
     )
 
-    # Limitation de la distance.
-    c = min(c, a + b)
+    # La nouvelle distance ne peut pas dépasser
+    # la somme des deux segments existants
+    gap = min(gap, previous_length + next_length)
 
-    # Calcul du coût de suppression.
-    return (a + b) / np.sqrt(c), c
+    # Coût de suppression
+    cost = (previous_length + next_length) / np.sqrt(gap)
 
-
-def cut_corner(G, tip, new_path, contour):
-    """Retire de l'objet la pointe : composante de `tip` une fois new_path coupé.
-    Ne retire jamais un autre sommet du contour courant."""
-    on_new = set(new_path)
-    if tip in on_new:
-        return
-    H = G.subgraph(set(G.nodes) - on_new)
-    corner = nx.node_connected_component(H, tip)
-    if corner & (set(contour) - {tip}):  # new_path ne sépare pas la pointe
-        corner = {tip}  # on retire seulement le sommet
-    G.remove_nodes_from(corner)
+    return cost, gap
 
 
-def dce(white_mesh, boundary, region, n_keep=20, seed=0):
+def dce(basin, contour, solver, n_keep=20):
+    """
+    Simplifie un contour par Dynamic Contour Evolution (DCE).
 
-    vertices = np.asarray(white_mesh.vertices, dtype=np.float64)
-    faces = np.asarray(white_mesh.faces, dtype=np.int32)
+    Toutes les opérations utilisent les indices locaux du sous-maillage.
 
-    G = build_graph(vertices, faces, region)
-    solver, global_to_local = build_geodesic_solver(
-        vertices, faces, region
-    )
-    cache = {}
+    Parameters
+    ----------
+    basin : trimesh.Trimesh
+        Sous-maillage du bassin.
 
-    rng = np.random.default_rng(seed)
-    contour = order_border(vertices, G, boundary, rng)
+    contour : array-like
+        Contour initial ordonné, en indices locaux.
+
+    solver : pp3d.MeshHeatMethodDistanceSolver
+        Solveur de distances géodésiques.
+
+    n_keep : int
+        Nombre de sommets à conserver.
+
+    Returns
+    -------
+    endpoints : np.ndarray
+        Indices locaux des sommets conservés.
+    """
+
+    # Copie pour préserver le contour initial entre les niveaux
+    contour = list(contour)
+
+    vertices = np.asarray(basin.vertices, dtype=np.float64)
 
     n = len(contour)
     n_keep = max(n_keep, 3)
@@ -177,42 +264,49 @@ def dce(white_mesh, boundary, region, n_keep=20, seed=0):
     if n <= n_keep:
         return np.asarray(contour, dtype=int)
 
-    seg_len = [
+    cache = {}
+
+    # Longueurs géodésiques des segments du contour
+    segment_lengths = [
         length(
-            solver, global_to_local, vertices,
-            contour[i], contour[(i + 1) % n], cache
+            solver, vertices,
+            contour[i], contour[(i + 1) % n],
+            cache
         )
         for i in range(n)
     ]
 
+    # Coûts initiaux de suppression
     costs, gaps = [], []
 
     for i in range(n):
-        k, c = vertex_cost(
-            solver, global_to_local, vertices,
-            contour, seg_len, i, cache
+        cost, gap = vertex_cost(
+            solver, contour, segment_lengths, i, cache
         )
-        costs.append(k)
-        gaps.append(c)
+        costs.append(cost)
+        gaps.append(gap)
 
+    # Suppression progressive des sommets
     while len(contour) > n_keep:
 
         i = int(np.argmin(costs))
 
+        # Mise à jour du segment reliant les deux voisins
         before = (i - 1) % len(contour)
+        segment_lengths[before] = gaps[i]
 
-        seg_len[before] = gaps[i]
+        # Suppression du sommet et de ses informations
+        for values in (contour, segment_lengths, costs, gaps):
+            values.pop(i)
 
-        for lst in (contour, seg_len, costs, gaps):
-            lst.pop(i)
-
+        # Indices des deux sommets voisins dans le contour actualisé
         before = before if before < i else before - 1
         after = i % len(contour)
 
+        # Recalcul des coûts locaux
         for j in (before, after):
             costs[j], gaps[j] = vertex_cost(
-                solver, global_to_local, vertices,
-                contour, seg_len, j, cache
+                solver, contour, segment_lengths, j, cache
             )
 
     return np.asarray(contour, dtype=int)
@@ -265,6 +359,70 @@ def clean_region(mesh, region):
     return new_region
 
 
+def reconstruct_loop(graph, endpoints):
+    """
+    Relie les endpoints consécutifs (ordre du contour d'origine) par des plus
+    courts chemins dans le bassin, sans réutiliser les sommets déjà tracés.
+
+    Retourne la boucle fermée (indices locaux) et le nombre de segments
+    pour lesquels aucun chemin libre n'existe.
+    """
+    endpoints = [int(e) for e in endpoints]
+    k = len(endpoints)
+
+    loop, n_conflicts = [], 0
+    blocked = set(endpoints)              # un chemin ne traverse jamais un autre endpoint
+
+    for i in range(k):
+        u, v = endpoints[i], endpoints[(i + 1) % k]
+
+        free = graph.subgraph((set(graph) - blocked) | {u, v})
+        try:
+            path = nx.shortest_path(free, u, v, weight="weight")
+        except nx.NetworkXNoPath:
+            path = nx.shortest_path(graph, u, v, weight="weight")   # repli : croisement toléré
+            n_conflicts += 1
+
+        loop.extend(path[:-1])
+        blocked.update(path)
+
+    return np.asarray(loop, dtype=int), n_conflicts
+
+
+def fill_contour(mesh, loop, border):
+    """
+    Retourne le masque des sommets conservés à l'intérieur d'une boucle fermée.
+
+    loop   : sommets de la boucle (indices locaux), construite en reliant les
+             endpoints consécutifs par des chemins dans le bassin (cordes).
+    border : indices locaux des sommets de la bordure d'origine.
+
+    Principe : on retire la boucle du graphe du maillage. Toute composante
+    qui touche la bordure d'origine est du côté « perdu » ; le reste, plus
+    la boucle elle-même, est conservé.
+    """
+    loop = set(int(v) for v in loop)
+    border = set(int(v) for v in border)
+
+    # Graphe des sommets sans ceux de la boucle
+    graph = nx.Graph()
+    graph.add_nodes_from(set(range(len(mesh.vertices))) - loop)
+    graph.add_edges_from(
+        (a, b) for a, b in mesh.edges_unique
+        if a not in loop and b not in loop
+    )
+
+    # Composantes qui touchent la bordure = région perdue
+    lost = set()
+    for comp in nx.connected_components(graph):
+        if comp & border:
+            lost |= comp
+
+    region = np.ones(len(mesh.vertices), dtype=bool)
+    region[list(lost)] = False
+    return region
+
+
 if __name__ == "__main__":
 
     white_mesh = sio.load_mesh(snakemake.input.white_gii)
@@ -275,7 +433,10 @@ if __name__ == "__main__":
     test = snakemake.wildcards.test
     side = snakemake.wildcards.side
 
-    n_vertices = len(white_mesh.vertices)
+    vertices = white_mesh.vertices
+    faces = white_mesh.faces
+
+    n_vertices = len(vertices)
 
     # DCE : simplification de chaque bassin
     results = []
@@ -307,33 +468,43 @@ if __name__ == "__main__":
         if len(indices) < 3:
             continue
 
-        # Extraction de la bordure (sur la région nettoyée)
-        boundary = utils.get_basin_borders(white_mesh, indices)
-        n_boundary = len(boundary)
+        # Sous-maillage et graphe
+        basin, global_to_local = build_submesh(white_mesh, indices)
+        graph_basin = build_graph(basin)
+        basin_area = basin.area
 
+        boundaries = stop.mesh_boundary(basin)
+        boundary = max(boundaries, key=len)
+        n_boundary = len(boundary)
         if n_boundary < 3:
             continue
 
-        print(
-            f"Bassin {label}: "
-            f"{n_boundary} sommets de bordure "
-            f"(DPF threshold = {threshold:.4f})"
+        # # Contour initial ordonné
+        # rng = np.random.default_rng(seed=0)
+        # contour = order_border(basin.vertices, graph_basin, boundary_loc, rng)
+
+        solver = pp3d.MeshHeatMethodDistanceSolver(
+            np.asarray(basin.vertices, dtype=np.float64),
+            np.asarray(basin.faces, dtype=np.int32),
         )
 
-        # Simplification pour chaque niveau
+        print(f"Bassin {label}: {n_boundary} sommets de bordure "
+              f"(DPF threshold = {threshold:.4f})")
+
         for level in range(3, n_boundary - 1):
 
-            print(
-                f"Level: {level}: "
-                f"In progess ... "
-            )
+            print(f"Level: {level}: In progress ...")
 
-            endpoints = dce(
-                white_mesh,
-                boundary,
-                region,
-                n_keep=level,
-            )
+            endpoints_loc = dce(basin, boundary, solver, n_keep=level)
+            loop, n_conflicts = reconstruct_loop(graph_basin, endpoints_loc)
+            new_region = fill_contour(basin, loop, boundary)
+
+            # Aire conservée : faces dont les 3 sommets sont conservés
+            kept_faces = new_region[basin.faces].all(axis=1)
+            simplified_area = basin.area_faces[kept_faces].sum()
+            area_lost = basin_area - simplified_area
+
+            endpoints = indices[endpoints_loc]   # retour en indices globaux
 
             results.append({
                 "method": "DCE",
@@ -342,18 +513,18 @@ if __name__ == "__main__":
                 "test": test,
                 "basin": int(label),
                 "dpf_threshold": float(threshold),
+                "basin_area": basin_area,
+                "simplified_area": simplified_area,
+                "area_lost": area_lost,
+                "area_lost_percent": 100 * area_lost / basin_area,
                 "n_region": len(indices),
                 "n_boundary": n_boundary,
                 "n_endpoints": len(endpoints),
-                "idx_endpoints": ",".join(
-                    map(str, endpoints.tolist())
-                ),
+                "n_conflicts": n_conflicts,
+                "idx_endpoints": ",".join(map(str, endpoints.tolist())),
             })
 
-            print(
-                f"Level: {level}: "
-                f"End, n_endpoints: {len(endpoints)} "
-            )
+            print(f"Level: {level}: End, n_endpoints: {len(endpoints)}")
 
     df_results = pd.DataFrame(results)
     df_results.to_csv(

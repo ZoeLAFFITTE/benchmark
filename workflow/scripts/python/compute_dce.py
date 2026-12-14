@@ -424,6 +424,20 @@ def fill_contour(mesh, loop, border):
     return region
 
 
+def dice_score(mask_a, mask_b):
+    """Dice entre deux masques booléens de même taille."""
+    mask_a = np.asarray(mask_a, dtype=bool)
+    mask_b = np.asarray(mask_b, dtype=bool)
+
+    intersection = np.count_nonzero(mask_a & mask_b)
+    denominator = np.count_nonzero(mask_a) + np.count_nonzero(mask_b)
+
+    if denominator == 0:
+        return np.nan
+
+    return 2.0 * intersection / denominator
+
+
 if __name__ == "__main__":
 
     white_mesh = sio.load_mesh(snakemake.input.white_gii)
@@ -505,6 +519,9 @@ if __name__ == "__main__":
             simplified_area = basin.area_faces[kept_faces].sum()
             area_lost = basin_area - simplified_area
 
+            #Dice
+            dice = dice_score(region[indices], new_region) #dice sur les sommets
+
             endpoints = indices[endpoints_loc]   # retour en indices globaux
 
             results.append({
@@ -517,6 +534,7 @@ if __name__ == "__main__":
                 "basin_area": basin_area,
                 "simplified_area": simplified_area,
                 "area_lost": area_lost,
+                "dice": dice,
                 "area_lost_percent": 100 * area_lost / basin_area,
                 "n_region": len(indices),
                 "n_boundary": n_boundary,

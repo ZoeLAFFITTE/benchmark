@@ -524,115 +524,115 @@ if __name__ == "__main__":
     
     pd.DataFrame(results).to_csv(snakemake.output.results_tsv, sep="\t", index=False)
 
-    # ---- plots globaux : une figure par métrique ----
+    # # ---- plots globaux : une figure par métrique ----
 
-    all_pts = np.vstack([t["pts"] for t in basin_traces])
-    all_lab = np.concatenate([[t["label"]] * len(t["pts"]) for t in basin_traces])
+    # all_pts = np.vstack([t["pts"] for t in basin_traces])
+    # all_lab = np.concatenate([[t["label"]] * len(t["pts"]) for t in basin_traces])
 
-    # --- création de la figure de base (à garder !) ---
-    plot = splt.plot_mesh(
-        {
-            "vertices": white_mesh.vertices,
-            "faces": white_mesh.faces,
-        },
-        {
-            "values": None,
-            "mode": "vertex",
-        },
-        None,
-        caption=False,
-    )
+    # # --- création de la figure de base (à garder !) ---
+    # plot = splt.plot_mesh(
+    #     {
+    #         "vertices": white_mesh.vertices,
+    #         "faces": white_mesh.faces,
+    #     },
+    #     {
+    #         "values": None,
+    #         "mode": "vertex",
+    #     },
+    #     None,
+    #     caption=False,
+    # )
 
-    edge_vertices = white_mesh.vertices[white_mesh.edges_unique]
-    coords = np.full((len(edge_vertices), 3, 3), np.nan)
-    coords[:, :2, :] = edge_vertices
+    # edge_vertices = white_mesh.vertices[white_mesh.edges_unique]
+    # coords = np.full((len(edge_vertices), 3, 3), np.nan)
+    # coords[:, :2, :] = edge_vertices
 
-    plot.add_trace(
-        go.Scatter3d(
-            x=coords[:, :, 0].ravel(),
-            y=coords[:, :, 1].ravel(),
-            z=coords[:, :, 2].ravel(),
-            mode="lines",
-            line={"color": "black", "width": 1},
-            showlegend=False,
-        )
-    )
+    # plot.add_trace(
+    #     go.Scatter3d(
+    #         x=coords[:, :, 0].ravel(),
+    #         y=coords[:, :, 1].ravel(),
+    #         z=coords[:, :, 2].ravel(),
+    #         mode="lines",
+    #         line={"color": "black", "width": 1},
+    #         showlegend=False,
+    #     )
+    # )
 
-    # --- ensuite seulement : specs + boucle des plots ---
+    # # --- ensuite seulement : specs + boucle des plots ---
     
-    # Plot 1 : courbure H / Plot 2 : angles / Plot 3 : k moyen
-    # Couleur = valeur normalisée par bassin, graduation = plage physique
-    specs = [
-        # (clé, titre, colorscale, symétrique autour de 0, fichier de sortie)
-        ("H", "H", "Portland", True, snakemake.output.curv_plot),
-        ("k_values", "k (mean)", "Turbo", False, snakemake.output.k_plot),
-    ]
+    # # Plot 1 : courbure H / Plot 2 : angles / Plot 3 : k moyen
+    # # Couleur = valeur normalisée par bassin, graduation = plage physique
+    # specs = [
+    #     # (clé, titre, colorscale, symétrique autour de 0, fichier de sortie)
+    #     ("H", "H", "Portland", True, snakemake.output.curv_plot),
+    #     ("k_values", "k (mean)", "Turbo", False, snakemake.output.k_plot),
+    # ]
 
-    for key, title, colorscale, symmetric, out_path in specs:
+    # for key, title, colorscale, symmetric, out_path in specs:
 
-        # bornes physiques de chaque bassin
-        if symmetric:
-            hi = np.array([np.nanmax(np.abs(t[key])) for t in basin_traces], dtype=float)
-            lo = -hi
-            cmin, cmax = -1, 1
-        else:
-            lo = np.array([np.nanmin(t[key]) for t in basin_traces], dtype=float)
-            hi = np.array([np.nanmax(t[key]) for t in basin_traces], dtype=float)
-            cmin, cmax = 0, 1
+    #     # bornes physiques de chaque bassin
+    #     if symmetric:
+    #         hi = np.array([np.nanmax(np.abs(t[key])) for t in basin_traces], dtype=float)
+    #         lo = -hi
+    #         cmin, cmax = -1, 1
+    #     else:
+    #         lo = np.array([np.nanmin(t[key]) for t in basin_traces], dtype=float)
+    #         hi = np.array([np.nanmax(t[key]) for t in basin_traces], dtype=float)
+    #         cmin, cmax = 0, 1
 
-        # valeurs normalisées par bassin + hover avec valeurs physiques
-        colors = []
-        hover_k = []
-        for t, l, h in zip(basin_traces, lo, hi):
-            v = np.asarray(t[key], dtype=float)
-            if symmetric:
-                norm = v / h if h > 0 else np.zeros_like(v)
-            else:
-                norm = (v - l) / (h - l) if h > l else np.zeros_like(v)
-            colors.append(norm)
-            hover_k += [
-                f"basin {t['label']}<br>{title} = {x:.3g}"
-                f"<br>normalisé = {n:.2f}"
-                f"<br>plage bassin : [{l:.3g}, {h:.3g}]"
-                for x, n in zip(v, norm)
-            ]
-        colors = np.concatenate(colors)
+    #     # valeurs normalisées par bassin + hover avec valeurs physiques
+    #     colors = []
+    #     hover_k = []
+    #     for t, l, h in zip(basin_traces, lo, hi):
+    #         v = np.asarray(t[key], dtype=float)
+    #         if symmetric:
+    #             norm = v / h if h > 0 else np.zeros_like(v)
+    #         else:
+    #             norm = (v - l) / (h - l) if h > l else np.zeros_like(v)
+    #         colors.append(norm)
+    #         hover_k += [
+    #             f"basin {t['label']}<br>{title} = {x:.3g}"
+    #             f"<br>normalisé = {n:.2f}"
+    #             f"<br>plage bassin : [{l:.3g}, {h:.3g}]"
+    #             for x, n in zip(v, norm)
+    #         ]
+    #     colors = np.concatenate(colors)
 
-        # graduation : plage des valeurs physiques pour chaque niveau de couleur
-        tickvals = np.linspace(cmin, cmax, 5)
-        ticktext = []
-        for p in tickvals:
-            vals = p * hi if symmetric else lo + p * (hi - lo)
-            a, b = np.nanmin(vals), np.nanmax(vals)
-            if np.isclose(a, b):
-                ticktext.append(f"{p:+.1f} : {a:.2g}")
-            else:
-                ticktext.append(f"{p:+.1f} : [{a:.2g} ; {b:.2g}]")
+    #     # graduation : plage des valeurs physiques pour chaque niveau de couleur
+    #     tickvals = np.linspace(cmin, cmax, 5)
+    #     ticktext = []
+    #     for p in tickvals:
+    #         vals = p * hi if symmetric else lo + p * (hi - lo)
+    #         a, b = np.nanmin(vals), np.nanmax(vals)
+    #         if np.isclose(a, b):
+    #             ticktext.append(f"{p:+.1f} : {a:.2g}")
+    #         else:
+    #             ticktext.append(f"{p:+.1f} : [{a:.2g} ; {b:.2g}]")
 
-        fig = go.Figure(plot)
-        fig.add_trace(
-            go.Scatter3d(
-                x=all_pts[:, 0],
-                y=all_pts[:, 1],
-                z=all_pts[:, 2],
-                mode="markers",
-                marker=dict(
-                    size=4,
-                    color=colors,
-                    colorscale=colorscale,
-                    cmin=cmin,
-                    cmax=cmax,
-                    colorbar=dict(
-                        title=f"{title}<br>(normalisé par bassin)",
-                        tickmode="array",
-                        tickvals=tickvals,
-                        ticktext=ticktext,
-                    ),
-                ),
-                text=hover_k,
-                hoverinfo="text+x+y+z",
-                showlegend=False,
-            )
-        )
-        fig.write_html(out_path)
-        print(f"{key} plot saved: {out_path}")
+    #     fig = go.Figure(plot)
+    #     fig.add_trace(
+    #         go.Scatter3d(
+    #             x=all_pts[:, 0],
+    #             y=all_pts[:, 1],
+    #             z=all_pts[:, 2],
+    #             mode="markers",
+    #             marker=dict(
+    #                 size=4,
+    #                 color=colors,
+    #                 colorscale=colorscale,
+    #                 cmin=cmin,
+    #                 cmax=cmax,
+    #                 colorbar=dict(
+    #                     title=f"{title}<br>(normalisé par bassin)",
+    #                     tickmode="array",
+    #                     tickvals=tickvals,
+    #                     ticktext=ticktext,
+    #                 ),
+    #             ),
+    #             text=hover_k,
+    #             hoverinfo="text+x+y+z",
+    #             showlegend=False,
+    #         )
+    #     )
+    #     fig.write_html(out_path)
+    #     print(f"{key} plot saved: {out_path}")

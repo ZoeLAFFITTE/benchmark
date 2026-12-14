@@ -597,4 +597,4 @@ if __name__ == "__main__":
                 f"{output_dir}/{sub}_{label}_{title}.html"
             )
 
-    pd.DataFrame(results).to_csv(f"/envau/work/meca/users/2025_laffite.z/code/these/benchmark/res/test_dce/derivatives/subjects/{sub}/02_statistics/dce/{sub}_basins.tsv", sep="\t", index=False)
+    pd.DataFrame(results).to_csv(f"/envau/work/meca/users/2025_laffite.z/code/these/benchmark/res/test_dce/derivatives/subjects/{sub}/02_statistics/dce/{sub}_distrib_basins.tsv", sep="\t", index=False)

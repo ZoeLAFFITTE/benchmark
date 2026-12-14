@@ -8,6 +8,7 @@ import potpourri3d as pp3d
 import plotly.graph_objects as go
 import slam.io as sio
 import slam.texture as stex
+import slam.topology as stop
 import slam.plot as splt
 
 
@@ -442,8 +443,8 @@ if __name__ == "__main__":
     results = []
 
     for label in np.unique(basins):
-
-        if label == 0:
+        
+        if label in [0, -1]:
             continue
 
         # Région initiale du bassin
@@ -523,6 +524,93 @@ if __name__ == "__main__":
                 "n_conflicts": n_conflicts,
                 "idx_endpoints": ",".join(map(str, endpoints.tolist())),
             })
+
+            
+            # Plot loop par bassin
+
+            # Masque des sommets appartenant à la boucle
+            loop_tex = np.zeros(len(basin.vertices), dtype=bool)
+            loop_tex[loop] = True
+
+            plot = splt.plot_mesh(
+                {
+                    "vertices": basin.vertices,
+                    "faces": basin.faces,
+                },
+                {
+                    "values": loop_tex.astype(float),
+                    "mode": "vertex",
+                },
+                {
+                    "template": None,
+                    "colorscale": [
+                        [0, "white"],
+                        [0.499, "white"],
+                        [0.5, "black"],
+                        [1, "black"],
+                    ],
+                    "cmin": 0,
+                    "cmax": 1,
+                },
+                caption=False,
+            )
+
+            # Affichage des arêtes du maillage
+            edge_vertices = basin.vertices[basin.edges_unique]
+
+            coords = np.full(
+                (len(edge_vertices), 3, 3),
+                np.nan
+            )
+            coords[:, :2, :] = edge_vertices
+
+            plot.add_trace(
+                go.Scatter3d(
+                    x=coords[:, :, 0].ravel(),
+                    y=coords[:, :, 1].ravel(),
+                    z=coords[:, :, 2].ravel(),
+                    mode="lines",
+                    line={
+                        "color": "black",
+                        "width": 1,
+                    },
+                    showlegend=False,
+                )
+            )
+
+            # Affichage des endpoints (indices locaux)
+            pts = (
+                basin.vertices[endpoints_loc]
+                + 0.3 * basin.vertex_normals[endpoints_loc]
+            )
+
+            plot.add_trace(
+                go.Scatter3d(
+                    x=pts[:, 0],
+                    y=pts[:, 1],
+                    z=pts[:, 2],
+                    mode="markers",
+                    marker={
+                        "size": 3,
+                        "color": "red",
+                    },
+                    name="Endpoints",
+                    showlegend=True,
+                )
+            )
+
+            # Export HTML
+            output_dir = (
+                f"/envau/work/meca/users/2025_laffite.z/code/these/"
+                f"benchmark/res/test_dce/derivatives/subjects/"
+                f"{sub}/03_plots/dce/basins/{label}"
+            )
+
+            os.makedirs(output_dir, exist_ok=True)
+
+            plot.write_html(
+                f"{output_dir}/{sub}_{label}_level_{level}.html"
+            )
 
             print(f"Level: {level}: End, n_endpoints: {len(endpoints)}")
 

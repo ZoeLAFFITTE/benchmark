@@ -579,49 +579,6 @@ rule compute_dce:
         "scripts/python/compute_dce.py"
 
 
-rule plot_dce:
-    input:
-        white_gii = INPUTS.white_gii,
-        dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
-        basins_white_gii = INPUTS.basins_gii,
-        dce_tsv = rules.compute_dce.output.results_tsv,
-
-    output:
-        dce_plot = COMMON.plots.subject_common.dce,
-
-    log: COMMON.logs.plots.dce
-
-    conda:
-        ENVIRONMENTS["slam"]
-
-    message:
-        "DCE --> plot_dce() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
-
-    script:
-        "scripts/python/plot_dce.py"
-
-
-rule compute_stats_dce:
-    input:
-        white_gii = INPUTS.white_gii,
-        dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
-        basins_white_gii = INPUTS.basins_gii,
-        dce_tsv = rules.compute_dce.output.results_tsv,
-
-    output:
-        results_tsv = COMMON.statistics.subject.stats_dce,
-    
-    log: COMMON.logs.statistics.stats_dce
-
-    conda: ENVIRONMENTS["slam"]
-
-    message :
-        "DCE --> compute_stats_dce() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
-
-    script:
-        "scripts/python/stats_dce.py"
-
-
 rule compute_stats_basin:
     input:
         white_gii = INPUTS.white_gii,
@@ -648,24 +605,6 @@ rule compute_stats_basin:
         "scripts/python/stats_basin.py"
 
 # snakemake --forcerun compute_stats_test
-# rule compute_stats_test:
-#     input:
-#         white_gii = INPUTS.white_gii,
-#         dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
-#         basins_white_gii = INPUTS.basins_gii,
-#         dce_tsv = rules.compute_dce.output.results_tsv,
-
-#     output:
-#         touch("logs/compute_stats_test/{sub}_{side}_{test}.done")
-
-#     conda:
-#         ENVIRONMENTS["slam"]
-
-#     message:
-#         "DCE --> stats_test() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
-
-#     script:
-#         "scripts/python/103818_basins.py"
 
 
 # # rule evol:

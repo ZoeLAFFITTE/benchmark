@@ -1,0 +1,439 @@
+---
+title: "analyse"
+output: html_document
+date: "2026-12-07"
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r cars}
+library(readr)
+library(corrgram) #conda install -c conda-forge r-corrgram
+library(GGally) #conda install conda-forge::r-ggally
+library(tidyverse)
+library(ggh4x) #conda install -c conda-forge r-ggh4x
+library(plotly)
+library(ggplot2)
+library(tidyr)
+library(dplyr)
+library(readr)
+library(stringr)
+
+```
+
+# DCE
+
+```{r}
+df <- read_delim(
+  "~/Documents/all_stats_basin.tsv",
+  delim = "\t",
+  show_col_types = FALSE)
+```
+
+```{r}
+min_sub <- df$subject[which.min(df$IG)]
+max_sub <- df$subject[which.max(df$IG)]
+
+print(min_sub)
+print(max_sub)
+```
+
+```{r}
+df_103818 <- read_delim(
+  "~/Documents/HCP_test.103818.L.dce.tsv",
+  delim = "\t",
+  show_col_types = FALSE)
+
+elbow <- function(x, y) {
+  ok <- !is.na(y); x <- x[ok]; y <- y[ok]
+  xn <- (x - min(x)) / (max(x) - min(x))
+  yn <- (y - min(y)) / (max(y) - min(y))
+  # distance à la droite reliant le premier et le dernier point
+  d <- abs((yn[length(yn)] - yn[1]) * xn - (xn[length(xn)] - xn[1]) * yn +
+           xn[length(xn)] * yn[1] - yn[length(yn)] * xn[1])
+  x[which.max(d)]
+}
+```
+
+```{r}
+ggplot(subset(df_103818, basin %in% c(7, 16, 251, 296)),
+       aes(n_endpoints, area_lost_percent)) +
+  geom_line() +
+  #scale_x_continuous(breaks = scales::breaks_width(1)) +
+  scale_x_continuous(limits = c(3, 30), breaks = scales::breaks_width(1)) +
+  scale_y_continuous(breaks = scales::breaks_width(5)) +
+  facet_wrap(~basin, scales = "free") +
+  theme_bw() +
+   theme(
+    axis.text.x = element_text(angle = 90, hjust = 1)
+  )
+```
+
+```{r}
+ggplot(subset(df_103818, basin %in% c(7, 16, 251, 296)),
+       aes(n_endpoints, dice)) +
+  geom_line() +
+  #scale_x_continuous(breaks = scales::breaks_width(1)) +
+  scale_x_continuous(limits = c(3, 30), breaks = scales::breaks_width(1)) +
+  scale_y_continuous(breaks = scales::breaks_width(0.05)) +
+  facet_wrap(~basin, scales = "free") +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(angle = 90, hjust = 1)
+  )
+```
+
+#103818 distribs
+```{r}
+df_103818 <- read_delim(
+  "~/Documents/103818_distrib_basins.tsv",
+  delim = "\t",
+  show_col_types = FALSE
+)
+
+distribution_cols <- c(
+  "gaussian_curv_norm_boundary",
+  "mean_curv_norm_boundary",
+  "curvedness_norm_boundary",
+  "k_cost",
+  "gaussian_curv_boundary",
+  "mean_curv_boundary",
+  "shapeIndex_boundary",
+  "curvedness_boundary"
+)
+
+df_103818[distribution_cols] <- lapply(
+  df_103818[distribution_cols],
+  function(col) {
+    lapply(col, function(x) {
+
+      if (is.na(x)) return(numeric(0))
+
+      x <- str_remove_all(x, "np\\.float64\\(")
+      x <- str_remove_all(x, "\\)|\\[|\\]|\\.\\.\\.")
+
+      values <- str_extract_all(
+        x,
+        "[-+]?(?:\\d*\\.\\d+|\\d+\\.?\\d*)(?:[eE][-+]?\\d+)?"
+      )[[1]]
+
+      as.numeric(values)
+    })
+  }
+)
+```
+
+## gaussian_curv_boundary
+```{r}
+gaussian_curv_table <- df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  rowwise() %>%
+  summarise(
+    subject = subject,
+    test = test,
+    side = side,
+    basin = basin,
+    min = min(gaussian_curv_boundary, na.rm = TRUE),
+    max = max(gaussian_curv_boundary, na.rm = TRUE),
+    mean = mean(gaussian_curv_boundary, na.rm = TRUE),
+    std = sd(gaussian_curv_boundary, na.rm = TRUE),
+    integral = sum(abs(gaussian_curv_boundary), na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+print(gaussian_curv_table)
+```
+
+```{r}
+selected_measure <- "gaussian_curv_boundary"
+
+df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  mutate(distribution = map(.data[[selected_measure]], identity)) %>%
+  unnest_longer(distribution) %>%
+  ggplot(aes(x = distribution)) +
+  geom_histogram(bins = 50, colour = "black", fill = "steelblue") +
+  facet_wrap(~ basin, scales = "free") +
+  theme_classic() +
+  labs(x = selected_measure, y = "Frequency")
+```
+
+
+## gaussian_curv_boundary_norm
+```{r}
+gaussian_curv_table <- df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  rowwise() %>%
+  summarise(
+    subject = subject,
+    test = test,
+    side = side,
+    basin = basin,
+    min = min(gaussian_curv_norm_boundary, na.rm = TRUE),
+    max = max(gaussian_curv_norm_boundary, na.rm = TRUE),
+    mean = mean(gaussian_curv_norm_boundary, na.rm = TRUE),
+    std = sd(gaussian_curv_norm_boundary, na.rm = TRUE),
+    integral = sum(abs(gaussian_curv_norm_boundary), na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+print(gaussian_curv_table)
+```
+
+```{r}
+selected_measure <- "gaussian_curv_norm_boundary"
+
+df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  mutate(distribution = map(.data[[selected_measure]], identity)) %>%
+  unnest_longer(distribution) %>%
+  ggplot(aes(x = distribution)) +
+  geom_histogram(bins = 50, colour = "black", fill = "steelblue") +
+  facet_wrap(~ basin, scales = "free") +
+  theme_classic() +
+  labs(x = selected_measure, y = "Frequency")
+```
+
+## mean_curv_boundary
+```{r}
+mean_curv_table <- df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  rowwise() %>%
+  summarise(
+    subject = subject,
+    test = test,
+    side = side,
+    basin = basin,
+    min = min(mean_curv_boundary, na.rm = TRUE),
+    max = max(mean_curv_boundary, na.rm = TRUE),
+    mean = mean(mean_curv_boundary, na.rm = TRUE),
+    std = sd(mean_curv_boundary, na.rm = TRUE),
+    integral = sum(abs(mean_curv_boundary), na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+print(mean_curv_table)
+```
+
+```{r}
+selected_measure <- "mean_curv_boundary"
+
+df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  mutate(distribution = map(.data[[selected_measure]], identity)) %>%
+  unnest_longer(distribution) %>%
+  ggplot(aes(x = distribution)) +
+  geom_histogram(bins = 50, colour = "black", fill = "steelblue") +
+  facet_wrap(~ basin, scales = "free") +
+  theme_classic() +
+  labs(x = selected_measure, y = "Frequency")
+```
+
+## mean_curv_boundary_norm
+```{r}
+mean_curv_table <- df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  rowwise() %>%
+  summarise(
+    subject = subject,
+    test = test,
+    side = side,
+    basin = basin,
+    min = min(mean_curv_norm_boundary, na.rm = TRUE),
+    max = max(mean_curv_norm_boundary, na.rm = TRUE),
+    mean = mean(mean_curv_norm_boundary, na.rm = TRUE),
+    std = sd(mean_curv_norm_boundary, na.rm = TRUE),
+    integral = sum(abs(mean_curv_norm_boundary), na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+print(mean_curv_table)
+```
+
+```{r}
+selected_measure <- "mean_curv_norm_boundary"
+
+df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  mutate(distribution = map(.data[[selected_measure]], identity)) %>%
+  unnest_longer(distribution) %>%
+  ggplot(aes(x = distribution)) +
+  geom_histogram(bins = 50, colour = "black", fill = "steelblue") +
+  facet_wrap(~ basin, scales = "free") +
+  theme_classic() +
+  labs(x = selected_measure, y = "Frequency")
+```
+
+## curvdness_boundary
+```{r}
+curvedness_table <- df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  rowwise() %>%
+  summarise(
+    subject = subject,
+    test = test,
+    side = side,
+    basin = basin,
+    min = min(curvedness_boundary, na.rm = TRUE),
+    max = max(curvedness_boundary, na.rm = TRUE),
+    mean = mean(curvedness_boundary, na.rm = TRUE),
+    std = sd(curvedness_boundary, na.rm = TRUE),
+    integral = sum(abs(curvedness_boundary), na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+print(curvedness_table)
+```
+
+```{r}
+selected_measure <- "curvedness_boundary"
+
+df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  mutate(distribution = map(.data[[selected_measure]], identity)) %>%
+  unnest_longer(distribution) %>%
+  ggplot(aes(x = distribution)) +
+  geom_histogram(bins = 50, colour = "black", fill = "steelblue") +
+  facet_wrap(~ basin, scales = "free") +
+  theme_classic() +
+  labs(x = selected_measure, y = "Frequency")
+```
+
+## curvdness_boundary norm
+```{r}
+curvedness_table <- df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  rowwise() %>%
+  summarise(
+    subject = subject,
+    test = test,
+    side = side,
+    basin = basin,
+    min = min(curvedness_norm_boundary, na.rm = TRUE),
+    max = max(curvedness_norm_boundary, na.rm = TRUE),
+    mean = mean(curvedness_norm_boundary, na.rm = TRUE),
+    std = sd(curvedness_norm_boundary, na.rm = TRUE),
+    integral = sum(abs(curvedness_norm_boundary), na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+print(curvedness_table)
+```
+
+```{r}
+selected_measure <- "curvedness_norm_boundary"
+
+df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  mutate(distribution = map(.data[[selected_measure]], identity)) %>%
+  unnest_longer(distribution) %>%
+  ggplot(aes(x = distribution)) +
+  geom_histogram(bins = 50, colour = "black", fill = "steelblue") +
+  facet_wrap(~ basin, scales = "free") +
+  theme_classic() +
+  labs(x = selected_measure, y = "Frequency")
+```
+
+## shapeIndex_boundary
+```{r}
+shapeIndex_table <- df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  rowwise() %>%
+  summarise(
+    subject = subject,
+    test = test,
+    side = side,
+    basin = basin,
+    min = min(shapeIndex_boundary, na.rm = TRUE),
+    max = max(shapeIndex_boundary, na.rm = TRUE),
+    mean = mean(shapeIndex_boundary, na.rm = TRUE),
+    std = sd(shapeIndex_boundary, na.rm = TRUE),
+    integral = sum(abs(shapeIndex_boundary), na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+print(shapeIndex_table)
+```
+
+```{r}
+selected_measure <- "shapeIndex_boundary"
+
+df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  mutate(distribution = map(.data[[selected_measure]], identity)) %>%
+  unnest_longer(distribution) %>%
+  ggplot(aes(x = distribution)) +
+  geom_histogram(bins = 50, colour = "black", fill = "steelblue") +
+  facet_wrap(~ basin, scales = "free") +
+  theme_classic() +
+  labs(x = selected_measure, y = "Frequency")
+```
+
+## dce_cost_boundary
+```{r}
+dce_table <- df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  rowwise() %>%
+  summarise(
+    subject = subject,
+    test = test,
+    side = side,
+    basin = basin,
+    min = min(k_cost, na.rm = TRUE),
+    max = max(k_cost, na.rm = TRUE),
+    mean = mean(k_cost, na.rm = TRUE),
+    std = sd(k_cost, na.rm = TRUE),
+    integral = sum(abs(k_cost), na.rm = TRUE)
+  ) %>%
+  ungroup()
+
+print(dce_table)
+```
+
+
+```{r}
+selected_measure <- "k_cost"
+
+df_103818 %>%
+  filter(basin %in% c(7, 16, 251, 296)) %>%
+  mutate(distribution = map(.data[[selected_measure]], identity)) %>%
+  unnest_longer(distribution) %>%
+  ggplot(aes(x = distribution)) +
+  geom_histogram(bins = 50, colour = "black", fill = "steelblue") +
+  facet_wrap(~ basin, scales = "free") +
+  theme_classic() +
+  labs(x = selected_measure, y = "Frequency")
+```
+
+- **Courbure géodésique discrète (`kappa_g`,** $\kappa_g$) :
+  - Calculée selon la formulation intrinsèque de Polthier & Schmies
+    (konrad.pdf):
+    $$ \kappa_g = 180^\circ - 360^\circ \cdot \frac{\beta}{\theta} \quad \left(\text{ou } \kappa_g = \pi - \frac{2\pi \cdot \beta}{\theta} \text{ rad}\right) $$
+  - Exemples d'interprétation :
+    - $\kappa_g > 0^\circ$ ($\beta < \frac{\theta}{2}$) : Virage vers
+      l'intérieur de la région $\to$ **Zone convexe / Protubérance**
+      (saillie du contour).
+    - $\kappa_g = 0^\circ$ ($\beta = \frac{\theta}{2}$) : Absence de
+      virage intrinsèque $\to$ **Ligne géodésique droite sur la surface
+      3D** .
+    - $\kappa_g < 0^\circ$ ($\beta > \frac{\theta}{2}$) : Virage vers
+      l'extérieur de la région $\to$ **Zone concave / Creux**
+      (renfoncement du contour).
+- **Interprétation générale** :
+  - Contrairement à l'angle de virage euclidien classique
+    ($180^\circ - \beta$), la courbure géodésique discrète $\kappa_g$
+    adapte la mesure à la déformation 3D locale de la surface
+    ($\theta$).
+  - Elle permet d'identifier de manière **intrinsèque et non biaisée**
+    les protubérances ($\kappa_g > 0$) et les concavités
+    ($\kappa_g < 0$) de la forme du bassin, quel que soit le relief
+    anatomique (gyrus ou sulcus) sur lequel se trouve le contour.
+
+
+
+

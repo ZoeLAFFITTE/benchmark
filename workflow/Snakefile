@@ -579,17 +579,35 @@ rule compute_dce:
         "scripts/python/compute_dce.py"
 
 
+rule distrib_basin:
+    input:
+        white_gii=INPUTS.white_gii,
+        dpf_white_gii=rules.compute_textures.output.dpf_white_gii,
+        basins_white_gii=INPUTS.basins_gii,
+
+    output:
+        touch("logs/distrib_basin/{sub}_{side}_{test}.done")
+
+    conda:
+        ENVIRONMENTS["slam"]
+
+    message:
+        "DCE --> distrib_basins() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
+    script:
+        "scripts/python/distrib_basins.py"
+
+
 rule compute_stats_basin:
     input:
         white_gii = INPUTS.white_gii,
         dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
         basins_white_gii = INPUTS.basins_gii,
-        dce_tsv = rules.compute_dce.output.results_tsv,
 
     output:
-        curv_plot = COMMON.plots.subject_common.curv_plot,
-        angles_plot = COMMON.plots.subject_common.angles_plot,
-        k_plot = COMMON.plots.subject_common.k_plot,
+        # curv_plot = COMMON.plots.subject_common.curv_plot,
+        # angles_plot = COMMON.plots.subject_common.angles_plot,
+        # k_plot = COMMON.plots.subject_common.k_plot,
         #closed_plot = COMMON.plots.subject_common.basin_plot,
         results_tsv = COMMON.statistics.subject.stats_basin
 

@@ -1,0 +1,117 @@
+---
+title: "analyses_stats_basin"
+output: html_document
+date: "2026-12-15"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r cars}
+library(readr)
+library(corrgram) #conda install -c conda-forge r-corrgram
+library(GGally) #conda install conda-forge::r-ggally
+library(tidyverse)
+library(ggh4x) #conda install -c conda-forge r-ggh4x
+library(plotly)
+library(ggplot2)
+library(tidyr)
+library(dplyr)
+library(readr)
+library(stringr)
+```
+
+```{r}
+df <- read_delim(
+  "~/Documents/all_stats_basin.tsv",
+  delim = "\t",
+  show_col_types = FALSE)
+
+df_normalize <- df %>%
+  mutate(
+    # 1) AVANT de modifier basin_area : k est en sqrt(longueur)
+    #    -> division par basin_area^(1/4) pour obtenir une quantité sans dimension
+    across(starts_with("boundary_k_"), ~ .x / basin_area^(1/4)),
+
+    # 2) tailles relatives à la taille du sujet
+    boundary_perimeter = boundary_perimeter / sqrt(mesh_area),   # L / L
+    boundary_area      = boundary_area / mesh_area,              # L² / L²
+    basin_volume       = basin_volume / mesh_area^(3/2),         # L³ / L³
+    basin_area         = basin_area / mesh_area                  # L² / L² (en dernier)
+  )
+```
+
+# summary
+```{r}
+df_normalize %>%
+  group_by(subject) %>%
+  summarise(
+    n_tests = n_distinct(test),
+    n_hemispheres = n_distinct(side),
+    n_basins = n_distinct(interaction(test, side, basin))
+  ) %>%
+  summarise(
+    n_subjects = n(),
+    mean_tests = mean(n_tests),
+    mean_hemispheres = mean(n_hemispheres),
+    mean_basins = mean(n_basins)
+  ) %>%
+  knitr::kable(digits = 2)
+```
+
+
+# À l'echelle du bassin
+```{r}
+cols <- c(
+  "IG",
+  "basin_area",
+  "basin_volume",
+  "basin_height",
+  "basin_packing",
+  "basin_elongation",
+  "basin_flatness",
+  "basin_sphericity",
+  "basin_convexity"
+)
+
+# un point = 1 basin col'basin' d'un sujet donné 'subject'
+#trier l'axe des x par IG croissant pour tous les plots
+basin_plot <- ggpairs(df_normalize, columns = cols, aes(alpha = 0.6), progress = FALSE)
+print(basin_plot)
+```
+
+petit test:
+```{r}
+# Approximation du volume : hauteur x surface du bassin
+df_normalize$approx_volume <- df_normalize$basin_height * df_normalize$basin_area
+
+# Comparaison des deux volumes
+library(GGally)
+
+ggpairs(
+  df_normalize,
+  columns = c("approx_volume", "basin_volume"),
+  aes(alpha = 0.6),
+  progress = FALSE
+)
+```
+
+# À l'échelle de la bordure
+```{r}
+cols <- c(
+  "IG",
+  "basin_area",
+  "basin_volume",
+  "boundary_area",
+  "boundary_perimeter",
+  "boundary_elongation",
+  "boundary_sinuosity"
+)
+
+# un point = 1 basin col'basin' d'un sujet donné 'subject'
+#trier l'axe des x par IG croissant pour tous les plots
+boundary_plot <- ggpairs(df_normalize, columns = cols, aes(alpha = 0.6), progress = FALSE)
+print(boundary_plot)
+```
+

@@ -392,25 +392,19 @@ def clean_region(mesh, region):
     return new_region
 
 
-
 if __name__ == "__main__":
 
     white_mesh = sio.load_mesh(snakemake.input.white_gii)
     dpf_star = sio.load_texture(snakemake.input.dpf_white_gii).darray[0]
     basins = sio.load_texture(snakemake.input.basins_white_gii).darray[0]
-    df_dce = pd.read_csv(snakemake.input.dce_tsv, sep="\t")
 
     sub = str(snakemake.wildcards.sub).strip()
     test = str(snakemake.wildcards.test).strip()
     side = str(snakemake.wildcards.side).strip()
 
-    for col in ["subject", "side", "test"]:
-        df_dce[col] = df_dce[col].astype(str).str.strip()
-    df_dce = df_dce[
-        (df_dce["subject"] == sub)
-        & (df_dce["side"] == side)
-        & (df_dce["test"] == test)
-    ]
+    vertices = white_mesh.vertices
+    faces = white_mesh.faces
+    n_vertices = len(vertices)
 
     results = []
     mesh_area = white_mesh.area
@@ -419,25 +413,35 @@ if __name__ == "__main__":
     IG = packing(mesh_area, mesh_hull.area)
 
     # ---- buffers pour les plots globaux ----
-    basin_traces = []   # (label, pts, k_values, angles_deg, test_feature)
+    #basin_traces = []   # (label, pts, k_values, angles_deg, test_feature)
 
-    for label, df_b in df_dce.groupby("basin"):
-        label = int(label)
-
-        if label <= 0:
+    for label in np.unique(basins):
+        
+        if label in [0, -1]:
             continue
 
-        print(f"LABEL: {label}")
+        # Région initiale du bassin
+        indices = np.flatnonzero(basins == label)
 
-        # Même région que dans compute_dce
-        threshold = float(df_b["dpf_threshold"].iloc[0])
-        region = (basins == label) & (dpf_star >= threshold)
+        if len(indices) < 3:
+            continue
+
+        # Adaptation de la région au DPF
+        threshold = np.quantile(dpf_star[indices], 0.25)
+
+        # Masque binaire filtré
+        region = np.zeros(n_vertices, dtype=bool)
+        region[indices[dpf_star[indices] >= threshold]] = True
+
+        # Nettoyage : plus grande composante + trous remplis
         region = clean_region(white_mesh, region)
         if region is None:
-            print(f"basin {label}: région vide, ignoré")
             continue
 
-        indices = np.flatnonzero(region)
+        indices = np.flatnonzero(region)   # indices recalculés après nettoyage
+        if len(indices) < 3:
+            continue
+
         basin = build_submesh(white_mesh, indices)
         trimesh.repair.fix_normals(basin)
         print(basin.is_watertight)
@@ -455,13 +459,13 @@ if __name__ == "__main__":
         pts = np.asarray(basin.vertices)[loop]
         contour = indices[loop]
 
-        # Calcul des K moyens
-        k_values, k_contour_mean, k_contour_std, k_contour_median, k_contour_min, k_contour_max = k_mean_contour(
-            solver,
-            global_to_local,
-            white_mesh.vertices,
-            contour
-        )
+        # # Calcul des K moyens
+        # k_values, k_contour_mean, k_contour_std, k_contour_median, k_contour_min, k_contour_max = k_mean_contour(
+        #     solver,
+        #     global_to_local,
+        #     white_mesh.vertices,
+        #     contour
+        # )
 
         ###MÉTRIQUES AU NIVEAU DU BASSIN
         basin_area = basin.area
@@ -515,14 +519,15 @@ if __name__ == "__main__":
             "boundary_sinuosity": contour_sinuosity,
         })
 
-        basin_traces.append({
-            "label": label,
-            "pts": pts,
-            "k_values": k_values,
-            "H": test_feature,
-        })
+        # basin_traces.append({
+        #     "label": label,
+        #     "pts": pts,
+        #     "k_values": k_values,
+        #     "H": test_feature,
+        # })
     
     pd.DataFrame(results).to_csv(snakemake.output.results_tsv, sep="\t", index=False)
+    #/run/user/3174824/gvfs/smb-share:server=envau_cifs.intlocal.univ-amu.fr,share=work/meca/users/2025_laffite.z/code/these/benchmark/res/test_dce/derivatives/all_stats_basin.tsv
 
     # # ---- plots globaux : une figure par métrique ----
 

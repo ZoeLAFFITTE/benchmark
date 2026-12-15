@@ -1,3 +1,4 @@
+import os
 import math
 import numpy as np
 import pandas as pd
@@ -264,20 +265,14 @@ if __name__ == "__main__":
     white_mesh = sio.load_mesh(snakemake.input.white_gii)
     dpf_star = sio.load_texture(snakemake.input.dpf_white_gii).darray[0]
     basins = sio.load_texture(snakemake.input.basins_white_gii).darray[0]
-    df_dce = pd.read_csv(snakemake.input.dce_tsv, sep="\t")
 
     sub = str(snakemake.wildcards.sub).strip()
     test = str(snakemake.wildcards.test).strip()
     side = str(snakemake.wildcards.side).strip()
 
-    for col in ["subject", "side", "test"]:
-        df_dce[col] = df_dce[col].astype(str).str.strip()
-
-    df_dce = df_dce[
-        (df_dce["subject"] == sub)
-        & (df_dce["side"] == side)
-        & (df_dce["test"] == test)
-    ]
+    vertices = white_mesh.vertices
+    faces = white_mesh.faces
+    n_vertices = len(vertices)
 
     results = []
 
@@ -299,25 +294,40 @@ if __name__ == "__main__":
         scurv.decompose_curvature(PrincipalCurvatures)
     )
 
+    gaussian_curv_norm_all = np.full(n_vertices, np.nan)
+    mean_curv_norm_all = np.full(n_vertices, np.nan)
+    curvedness_norm_all = np.full(n_vertices, np.nan)
+    shapeIndex_norm_all = np.full(n_vertices, np.nan)
+    k_cost_all = np.full(len(vertices), np.nan)
+    all_borders = np.full(len(vertices), np.nan)
+
     # ---- Boucle sur les bassins ----
-
-    for label, df_b in df_dce.groupby("basin"):
-
-        label = int(label)
-
-        print(f"LABEL: {label}")
-
-        # Même région que dans compute_dce
-        threshold = float(df_b["dpf_threshold"].iloc[0])
-
-        region = (basins == label) & (dpf_star >= threshold)
-        region = clean_region(white_mesh, region)
-
-        if region is None:
-            print(f"basin {label}: région vide, ignoré")
+    for label in np.unique(basins):
+        
+        if label in [0, -1]:
             continue
 
-        indices = np.flatnonzero(region)
+        # Région initiale du bassin
+        indices = np.flatnonzero(basins == label)
+
+        if len(indices) < 3:
+            continue
+
+        # Adaptation de la région au DPF
+        threshold = np.quantile(dpf_star[indices], 0.25)
+
+        # Masque binaire filtré
+        region = np.zeros(n_vertices, dtype=bool)
+        region[indices[dpf_star[indices] >= threshold]] = True
+
+        # Nettoyage : plus grande composante + trous remplis
+        region = clean_region(white_mesh, region)
+        if region is None:
+            continue
+
+        indices = np.flatnonzero(region)   # indices recalculés après nettoyage
+        if len(indices) < 3:
+            continue
 
         basin = build_submesh(white_mesh, indices)
         trimesh.repair.fix_normals(basin)
@@ -396,6 +406,7 @@ if __name__ == "__main__":
 
         cache = {}
         contour = list(loop)
+        n = len(contour)
 
         # Longueurs géodésiques des segments du contour
         segment_lengths = [
@@ -427,9 +438,6 @@ if __name__ == "__main__":
             "basin": label,
 
             # Géométrie
-            "mesh_area": mesh_area,
-            "mesh_volume": mesh_vol,
-            "basin_area": basin.area,
             "basin_scale": s,
 
             # Indices des sommets
@@ -468,6 +476,13 @@ if __name__ == "__main__":
             "shapeIndex_norm_boundary": shapeIndex_norm_boundary,
             "curvedness_norm_boundary": curvedness_norm_boundary,
         })
+
+        gaussian_curv_norm_all[idx] = gaussian_curv_norm_boundary
+        mean_curv_norm_all[idx] = mean_curv_norm_boundary
+        curvedness_norm_all[idx] = curvedness_norm_boundary
+        shapeIndex_norm_all[idx] = shapeIndex_norm_boundary
+        k_cost_all[idx] = costs
+        all_borders[idx] = label
 
         # ============================================================
         # Générer les figures du bassin
@@ -512,24 +527,42 @@ if __name__ == "__main__":
         # ============================================================
 
         titles = [
-            "gaussian_curv",
-            "mean_curv",
+            "gaussian_curv_norm",
+            "mean_curv_norm",
+            "shapeIndex_norm",
+            "curvdness_norm",
             "geodesic_curv",
             "dce_cost",
+            "gaussian_curv",
+            "mean_curv",
+            "shapeIndex",
+            "curvdness",
         ]
 
         values = [
             gaussian_curv_norm_boundary,
             mean_curv_norm_boundary,
+            shapeIndex_norm_boundary,
+            curvedness_norm_boundary,
             kappa_g,
             costs,
+            gaussian_curv_boundary,
+            mean_curv_boundary,
+            shapeIndex_boundary,
+            curvedness_boundary,
         ]
 
         colorscales = [
             "Portland",
             "Portland",
             "Portland",
+            "Portland",
+            "Portland",
             "Turbo",
+            "Portland",
+            "Portland",
+            "Portland",
+            "Portland",
         ]
 
         # Coordonnées des sommets du contour
@@ -542,7 +575,7 @@ if __name__ == "__main__":
         output_dir = (
             f"/envau/work/meca/users/2025_laffite.z/code/these/"
             f"benchmark/res/test_dce/derivatives/subjects/"
-            f"{sub}/03_plots/dce/distrib"
+            f"{sub}/03_plots/dce/distrib/basins"
         )
 
         os.makedirs(output_dir, exist_ok=True)
@@ -598,3 +631,153 @@ if __name__ == "__main__":
             )
 
     pd.DataFrame(results).to_csv(f"/envau/work/meca/users/2025_laffite.z/code/these/benchmark/res/test_dce/derivatives/subjects/{sub}/02_statistics/dce/{sub}_distrib_basins.tsv", sep="\t", index=False)
+
+    output_dir = (
+        f"/envau/work/meca/users/2025_laffite.z/code/these/"
+        f"benchmark/res/test_dce/derivatives/subjects/"
+        f"{sub}/03_plots/dce/distrib/all"
+    )
+    os.makedirs(output_dir, exist_ok=True)
+
+    # Sommets de contour de tous les bassins
+    border_idx = np.flatnonzero(~np.isnan(all_borders))
+    border_pts = vertices[border_idx]
+    border_labels = all_borders[border_idx].astype(int)
+
+    # ============================================================
+    # 1) Contours de tous les bassins avec leurs valeurs
+    # ============================================================
+    titles = [
+        "gaussian_curv_norm_boundary",
+        "mean_curv_norm_boundary",
+        "curvedness_norm_boundary",
+        "shapeIndex_norm_boundary",
+        "dce_cost",
+    ]
+
+    values = [
+        gaussian_curv_norm_all,
+        mean_curv_norm_all,
+        curvedness_norm_all,
+        shapeIndex_norm_all,
+        k_cost_all,
+    ]
+
+    colorscales = ["Portland", "Portland", "Portland", "Portland", "Turbo"]
+
+    for title, value, colorscale in zip(titles, values, colorscales):
+
+        vals = value[border_idx]
+
+        q1 = np.nanpercentile(vals, 25)
+        q3 = np.nanpercentile(vals, 75)
+
+        if np.nanmin(vals) < 0:
+            m = max(abs(q1), abs(q3))
+            cmin, cmax = -m, m
+        else:
+            cmin, cmax = np.nanmin(vals), q3
+
+        fig = splt.plot_mesh(
+            {"vertices": vertices, "faces": faces},
+            None,
+            None,
+            caption=False,
+        )
+
+        hover_k = [
+            f"{title}: {v:.5f}<br>Basin: {b}<br>Vertex global: {g}"
+            for v, b, g in zip(vals, border_labels, border_idx)
+        ]
+
+        fig.add_trace(
+            go.Scatter3d(
+                x=border_pts[:, 0],
+                y=border_pts[:, 1],
+                z=border_pts[:, 2],
+                mode="markers",
+                marker=dict(
+                    size=4,
+                    color=vals,
+                    colorscale=colorscale,
+                    cmin=cmin,
+                    cmax=cmax,
+                    showscale=True,
+                    colorbar=dict(title=title),
+                ),
+                text=hover_k,
+                hoverinfo="text",
+                showlegend=False,
+                name=title,
+            )
+        )
+
+        fig.update_layout(
+            title=f"Subject {sub} | All basins | {title}",
+            scene=dict(aspectmode="data"),
+        )
+
+        fig.write_html(f"{output_dir}/{sub}_{title}_all_boundaries.html")
+
+
+    # ============================================================
+    # 2) Textures sur le mesh entier + contours en noir
+    # ============================================================
+    titles = [
+        "gaussian_curv",
+        "mean_curv",
+        "curvedness",
+        "shapeIndex",
+    ]
+
+    values = [
+        gaussian_curv_all,
+        mean_curv_all,
+        curvedness_all,
+        shapeIndex_all,
+    ]
+
+    hover_borders = [
+        f"Basin: {b}<br>Vertex global: {g}"
+        for b, g in zip(border_labels, border_idx)
+    ]
+
+
+    for title, value in zip(titles, values):
+
+        q1 = np.nanpercentile(value, 25)
+        q3 = np.nanpercentile(value, 75)
+
+        if np.nanmin(value) < 0:
+            m = max(abs(q1), abs(q3))
+            cmin, cmax = -m, m
+        else:
+            cmin, cmax = np.nanmin(value), q3
+
+        plot = splt.plot_mesh(
+            {"vertices": vertices, "faces": faces},
+            {"values": value, "mode": "vertex",  "cmin": cmin, "cmax": cmax},
+            {"colorscale": "Portland", "colorbar_label": title},
+            caption=False,
+        )
+
+        plot.add_trace(
+            go.Scatter3d(
+                x=border_pts[:, 0],
+                y=border_pts[:, 1],
+                z=border_pts[:, 2],
+                mode="markers",
+                marker=dict(size=3, color="black"),
+                text=hover_borders,
+                hoverinfo="text",
+                showlegend=False,
+                name="Basin boundaries",
+            )
+        )
+
+        plot.update_layout(
+            title=f"Subject {sub} | {title}",
+            scene=dict(aspectmode="data"),
+        )
+
+        plot.write_html(f"{output_dir}/{sub}_{title}_all_basins.html")

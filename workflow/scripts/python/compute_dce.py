@@ -377,15 +377,15 @@ def reconstruct_loop(graph, endpoints):
     for i in range(k):
         u, v = endpoints[i], endpoints[(i + 1) % k]
 
-        free = graph.subgraph((set(graph) - blocked) | {u, v})
-        try:
-            path = nx.shortest_path(free, u, v, weight="weight")
-        except nx.NetworkXNoPath:
-            path = nx.shortest_path(graph, u, v, weight="weight")   # repli : croisement toléré
-            n_conflicts += 1
+        # free = graph.subgraph((set(graph) - blocked) | {u, v})
+        # try:
+        #     path = nx.shortest_path(free, u, v, weight="weight")
+        # except nx.NetworkXNoPath:
+        path = nx.shortest_path(graph, u, v, weight="weight")   # repli : croisement toléré
+        #n_conflicts += 1
 
         loop.extend(path[:-1])
-        blocked.update(path)
+        #blocked.update(path)
 
     return np.asarray(loop, dtype=int), n_conflicts
 
@@ -544,11 +544,13 @@ if __name__ == "__main__":
             })
 
             
-            # Plot loop par bassin
+            # ------------------------------------------------------------------
+            # Plot par bassin et par niveau
+            # ------------------------------------------------------------------
 
-            # Masque des sommets appartenant à la boucle
-            loop_tex = np.zeros(len(basin.vertices), dtype=bool)
-            loop_tex[loop] = True
+            # Texture : 1 = zone conservée (vert), 0 = zone perdue (rouge)
+            # new_region est le masque de sommets renvoyé par fill_contour
+            basin_tex = new_region.astype(float)
 
             plot = splt.plot_mesh(
                 {
@@ -556,16 +558,17 @@ if __name__ == "__main__":
                     "faces": basin.faces,
                 },
                 {
-                    "values": loop_tex.astype(float),
+                    "values": basin_tex,
                     "mode": "vertex",
                 },
                 {
                     "template": None,
+                    # colorscale discrète : rouge clair (perdu) / vert clair (conservé)
                     "colorscale": [
-                        [0, "white"],
-                        [0.499, "white"],
-                        [0.5, "black"],
-                        [1, "black"],
+                        [0.0, "lightcoral"],
+                        [0.499, "lightcoral"],
+                        [0.5, "lightgreen"],
+                        [1.0, "lightgreen"],
                     ],
                     "cmin": 0,
                     "cmax": 1,
@@ -573,13 +576,10 @@ if __name__ == "__main__":
                 caption=False,
             )
 
-            # Affichage des arêtes du maillage
-            edge_vertices = basin.vertices[basin.edges_unique]
+            # Arêtes du maillage (NaN = séparateur entre deux segments)
+            edge_vertices = basin.vertices[basin.edges_unique]   # (n_edges, 2, 3)
 
-            coords = np.full(
-                (len(edge_vertices), 3, 3),
-                np.nan
-            )
+            coords = np.full((len(edge_vertices), 3, 3), np.nan)
             coords[:, :2, :] = edge_vertices
 
             plot.add_trace(
@@ -588,36 +588,62 @@ if __name__ == "__main__":
                     y=coords[:, :, 1].ravel(),
                     z=coords[:, :, 2].ravel(),
                     mode="lines",
-                    line={
-                        "color": "black",
-                        "width": 1,
-                    },
+                    line={"color": "gray", "width": 1},
+                    hoverinfo="skip",
                     showlegend=False,
                 )
             )
 
-            # Affichage des endpoints (indices locaux)
-            pts = (
-                basin.vertices[endpoints_loc]
-                + 0.3 * basin.vertex_normals[endpoints_loc]
-            )
+            # Décalage le long de la normale pour que les marqueurs
+            # ne soient pas cachés par la surface
+            offset = 0.3 * basin.vertex_normals
+
+            # Sommets de la boucle (hors endpoints) : marqueurs noirs
+            loop_only = np.setdiff1d(loop, endpoints_loc)
+            pts_loop = basin.vertices[loop_only] + offset[loop_only]
 
             plot.add_trace(
                 go.Scatter3d(
-                    x=pts[:, 0],
-                    y=pts[:, 1],
-                    z=pts[:, 2],
+                    x=pts_loop[:, 0],
+                    y=pts_loop[:, 1],
+                    z=pts_loop[:, 2],
+                    mode="markers",
+                    marker={"size": 2.5, "color": "black"},
+                    name="Boucle",
+                    showlegend=True,
+                )
+            )
+
+            # Endpoints DCE : marqueurs rouges (contour noir pour les distinguer
+            # de la zone perdue)
+            pts_end = basin.vertices[endpoints_loc] + offset[endpoints_loc]
+
+            plot.add_trace(
+                go.Scatter3d(
+                    x=pts_end[:, 0],
+                    y=pts_end[:, 1],
+                    z=pts_end[:, 2],
                     mode="markers",
                     marker={
-                        "size": 3,
+                        "size": 5,
                         "color": "red",
+                        "line": {"color": "black", "width": 1},
                     },
                     name="Endpoints",
                     showlegend=True,
                 )
             )
 
-            # Export HTML
+            plot.update_layout(
+                title=(
+                    f"{sub} {side} {test} - bassin {int(label)} - "
+                    f"niveau {level} | Dice = {dice:.3f} | "
+                    f"aire perdue = {100 * area_lost / basin_area:.1f} % "
+                ),
+                legend={"x": 0.01, "y": 0.99},
+            )
+
+            # Sauvegarde (évite d'ouvrir des dizaines de fenêtres)
             output_dir = (
                 f"/envau/work/meca/users/2025_laffite.z/code/these/"
                 f"benchmark/res/test_dce/derivatives/subjects/"

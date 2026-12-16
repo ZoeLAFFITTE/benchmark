@@ -299,6 +299,7 @@ if __name__ == "__main__":
     curvedness_norm_all = np.full(n_vertices, np.nan)
     shapeIndex_norm_all = np.full(n_vertices, np.nan)
     k_cost_all = np.full(len(vertices), np.nan)
+    k_cost_norm_all = np.full(len(vertices), np.nan)
     all_borders = np.full(len(vertices), np.nan)
 
     # ---- Boucle sur les bassins ----
@@ -378,7 +379,14 @@ if __name__ == "__main__":
         idx = indices[loop]
 
         # courbure géodésique
-        _, kappa_g, theta_res, beta_res = compute_discrete_geodesic_curvature(white_mesh, region, degrees=True)
+        bv, kg, theta, beta = compute_discrete_geodesic_curvature(white_mesh, region)
+
+        def on_loop(values):
+            full = np.full(n_vertices, np.nan)
+            full[bv] = values
+            return full[idx]
+
+        kappa_g, theta_res, beta_res = map(on_loop, (kg, theta, beta))
 
         #######################################################################
         # Courbures sur le contour du bassin
@@ -427,6 +435,8 @@ if __name__ == "__main__":
             )
             costs.append(cost)
             gaps.append(gap)
+        
+        costs_norm = np.asarray(costs) / np.sqrt(s)
 
         #######################################################################
         # Stockage des résultats
@@ -446,6 +456,7 @@ if __name__ == "__main__":
 
             # cout DCE sur tout le contour
             "k_cost": costs,
+            "k_cost_norm": costs_norm,
 
             # courbure géodésique
             "geodesic_curv": kappa_g,
@@ -482,6 +493,7 @@ if __name__ == "__main__":
         curvedness_norm_all[idx] = curvedness_norm_boundary
         shapeIndex_norm_all[idx] = shapeIndex_norm_boundary
         k_cost_all[idx] = costs
+        k_cost_norm_all[idx] = costs_norm
         all_borders[idx] = label
 
         # ============================================================
@@ -533,6 +545,7 @@ if __name__ == "__main__":
             "curvdness_norm",
             "geodesic_curv",
             "dce_cost",
+            "dce_cost_norm",
             "gaussian_curv",
             "mean_curv",
             "shapeIndex",
@@ -546,6 +559,7 @@ if __name__ == "__main__":
             curvedness_norm_boundary,
             kappa_g,
             costs,
+            costs_norm,
             gaussian_curv_boundary,
             mean_curv_boundary,
             shapeIndex_boundary,
@@ -558,6 +572,7 @@ if __name__ == "__main__":
             "Portland",
             "Portland",
             "Portland",
+            "Turbo",
             "Turbo",
             "Portland",
             "Portland",
@@ -653,6 +668,7 @@ if __name__ == "__main__":
         "curvedness_norm_boundary",
         "shapeIndex_norm_boundary",
         "dce_cost",
+        "dce_cost_norm",
     ]
 
     values = [
@@ -661,9 +677,10 @@ if __name__ == "__main__":
         curvedness_norm_all,
         shapeIndex_norm_all,
         k_cost_all,
+        k_cost_norm_all,
     ]
 
-    colorscales = ["Portland", "Portland", "Portland", "Portland", "Turbo"]
+    colorscales = ["Portland", "Portland", "Portland", "Portland", "Turbo", "Turbo"]
 
     for title, value, colorscale in zip(titles, values, colorscales):
 

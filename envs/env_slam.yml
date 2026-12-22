@@ -14,3 +14,4 @@ dependencies:
       - seaborn
       - plotly
       - potpourri3d
+      - kaleido

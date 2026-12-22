@@ -622,6 +622,49 @@ rule compute_stats_basin:
     script:
         "scripts/python/stats_basin.py"
 
+
+rule compute_appli_DCE:
+    input:
+        white_gii = INPUTS.white_gii,
+        dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
+        basins_white_gii = INPUTS.basins_gii,
+
+    output:
+        touch("logs/distrib_basin/appli_DCE_{sub}_{side}_{test}.done")
+
+    log: COMMON.logs.plots.curv_plot
+
+    conda:
+        ENVIRONMENTS["slam"]
+
+    message:
+        "DCE --> appli DCE() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
+    script:
+        "scripts/python/dce_appli.py"
+
+
+rule compute_basin:
+    input:
+        white_gii = INPUTS.white_gii,
+        dpf_white_gii = rules.compute_textures.output.dpf_white_gii,
+        basins_white_gii = INPUTS.basins_gii,
+
+    output:
+        touch("logs/distrib_basin/compute_basin_{sub}_{side}_{test}.done")
+
+    log: COMMON.logs.plots.curv_plot
+
+    conda:
+        ENVIRONMENTS["slam"]
+
+    message:
+        "DCE --> compute_basin() (sub={wildcards.sub}, side={wildcards.side}, test={wildcards.test})"
+
+    script:
+        "scripts/python/compute_basin.py"
+
+
 # snakemake --forcerun compute_stats_test
 
 

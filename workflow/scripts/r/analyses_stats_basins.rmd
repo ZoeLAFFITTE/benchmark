@@ -20,6 +20,7 @@ library(tidyr)
 library(dplyr)
 library(readr)
 library(stringr)
+library(factoextra)
 ```
 
 ```{r}
@@ -75,9 +76,19 @@ cols <- c(
   "basin_convexity"
 )
 
+#ajouter les densité ou hexplot dans le ggpairs, en plus du coeef, de la
+my_density_points <- function(data, mapping, ...) {
+  ggplot(data = data, mapping = mapping) +
+    geom_point(alpha = 0.2) +
+    geom_density_2d( bins = 30, color = "red")
+}
+
 # un point = 1 basin col'basin' d'un sujet donné 'subject'
 #trier l'axe des x par IG croissant pour tous les plots
-basin_plot <- ggpairs(df_normalize, columns = cols, aes(alpha = 0.6), progress = FALSE)
+basin_plot <- ggpairs(df_normalize, columns = cols, aes(alpha = 0.6), progress = FALSE,
+                      upper = list(continuous = "cor", combo = "box_no_facet"),
+                      lower = list(continuous = my_density_points, combo = "dot_no_facet"),
+                      diag = list(continuous = "densityDiag"))
 print(basin_plot)
 ```
 
@@ -86,13 +97,27 @@ petit test:
 # Approximation du volume : hauteur x surface du bassin
 df_normalize$approx_volume <- df_normalize$basin_height * df_normalize$basin_area
 
-# Comparaison des deux volumes
-library(GGally)
+#ajouter les densité ou hexplot dans le ggpairs, en plus du coeef, de la
+my_density_points <- function(data, mapping, ...) {
+  ggplot(data = data, mapping = mapping) +
+    geom_point(alpha = 0.6) +
+    geom_density_2d(color = "red")
+}
 
 ggpairs(
   df_normalize,
   columns = c("approx_volume", "basin_volume"),
-  aes(alpha = 0.6),
+  upper = list(
+    continuous = "cor",
+    combo = "box_no_facet"
+  ),
+  lower = list(
+    continuous = my_density_points,
+    combo = "dot_no_facet"
+  ),
+  diag = list(
+    continuous = "densityDiag"
+  ),
   progress = FALSE
 )
 ```
@@ -114,4 +139,143 @@ cols <- c(
 boundary_plot <- ggpairs(df_normalize, columns = cols, aes(alpha = 0.6), progress = FALSE)
 print(boundary_plot)
 ```
+#ACP
+
+L’ACP résume de nombreuses variables numériques corrélées en quelques composantes principales non corrélées qui conservent l’essentiel de la variation — vous pouvez ainsi représenter et interpréter un tableau de grande dimension.
+Calculez-la avec PCA() de FactoMineR (qui standardise les variables pour vous), puis visualisez tout avec factoextra.
+Les valeurs propres (get_eigenvalue()) vous indiquent quelle part de variance chaque composante détient ; le graphique des éboulis (fviz_eig()) vous aide à décider combien en conserver.
+Le cercle des corrélations des variables (fviz_pca_var()) montre quelles variables vont ensemble ; les contributions (fviz_contrib()) et le cos2 (fviz_cos2()) vous indiquent quelles variables pilotent chaque composante et y sont bien représentées.
+Le graphique des individus (fviz_pca_ind()) positionne les observations ; le biplot (fviz_pca_biplot()) superpose les deux — lisez les directions des variables, pas les positions absolues.
+Extrayez chaque nombre avec get_pca_var() et get_pca_ind() (coordonnées, cos2, contributions).
+
+
+## boundary
+```{r}
+library(FactoMineR)
+pca_vars <- c(
+  "basin_area",
+  "basin_volume",
+  "basin_height",
+  "basin_packing",
+  "basin_elongation",
+  "basin_flatness",
+  "basin_sphericity",
+  "basin_convexity",
+  "boundary_area",
+  "boundary_perimeter",
+  "boundary_elongation",
+  "boundary_sinuosity"
+)
+
+# Sélection des variables
+pca_input <- df_normalize %>%
+  select(all_of(pca_vars))
+
+# ACP centrée-réduite
+pca <- prcomp(
+  pca_input,
+  scale. = TRUE
+)
+
+res_pca <-PCA(pca_input, scale.unit = TRUE, ncp = 5, graph = TRUE)
+
+biplot(pca)
+
+fviz_pca_var(pca,
+             col.var       = "contrib",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07")) 
+```
+###Valeurs propres et graphique des éboulis
+
+Les valeurs propres mesurent quelle part de variance chaque composante principale détient. Elles sont grandes pour les premières composantes et diminuent pour les suivantes — la première composante pointe le long de la direction de variation maximale.
+```{r}
+eig.val <- get_eigenvalue(res_pca)
+eig.val
+```
+
+Combien de composantes conserver ? Deux règles courantes :
+
+* Valeur propre > 1 (la règle de Kaiser) — sur des données standardisées, une valeur propre supérieure à 1 signifie que la composante détient plus de variance qu’une seule variable d’origine, elle vaut donc la peine d’être conservée. Ici, cela désigne les trois premières.
+
+* Une part de variance cible — conserver suffisamment de composantes pour atteindre, disons, 70% ou 80% du total.
+
+Une aide visuelle est le graphique des éboulis : les valeurs propres (en pourcentage de variance) ordonnées de la plus grande à la plus petite, avec fviz_eig() :
+```{r}
+fviz_eig(res_pca, addlabels = TRUE, ylim = c(0, 50))
+```
+**Résultats**: ici on garde les 3 premières dimensions qui totalisent ~ 83% de la variance.
+
+
+## Graphique des variables
+(coord = coordonnées, cor = corrélations, cos2 = qualité de représentation, contrib = contributions) 
+```{r}
+var <- get_pca_var(res_pca)
+var
+```
+
+### Cercle des corrélations
+La coordonnée d’une variable sur une composante est sa corrélation avec cette composante, le graphique des variables est donc un cercle des corrélations.
+```{r}
+var <- get_pca_var(res_pca)
+head(var$coord, 4)
+fviz_pca_var(res_pca, col.var = "black")
+```
+Les variables corrélées positivement pointent dans la même direction et se regroupent. Les bassins présentant des valeurs élevées pour l'une de ces variables tendent ainsi à présenter des valeurs élevées pour les autres.
+Les variables corrélées négativement pointent dans des directions opposées (de part et d’autre de l’origine).
+La distance à l’origine mesure la qualité de représentation d’une variable : les flèches qui atteignent le cercle sont bien captées par ces deux composantes ; les flèches courtes près du centre ne le sont pas.
+
+**Résultats**: ici on a
+basin_sphericity, basin_packing, basin_convexity boundary_elongation qui pointent dans la direction cadrant haut gauche
+basin_height, basin_volume, basin_area, boundary_sinuosity, boundary_perimeter qui pointent dans la direction cadrant haut droit
+basin elongation et basin_flatness qui point dans la meme direction, cadrant bas droit
+
+On observe également une opposition entre les variables situées dans le quadrant supérieur gauche et celles situées dans le quadrant inférieur droit. Cette opposition suggère une corrélation négative entre les caractéristiques associées à ces deux groupes, même si son intensité exacte dépend de l'angle entre les vecteurs.
+
+Par ailleurs, les variables des deux groupes situés dans les quadrants supérieurs gauche et droit présentent globalement une orientation similaire sur la deuxième dimension (Dim 2), mais des orientations opposées sur la première dimension (Dim 1). Cela suggère que la première composante principale pourrait notamment distinguer deux ensembles de caractéristiques morphologiques : d'une part, celles liées à la forme et à la compacité des bassins et, d'autre part, celles liées à leurs dimensions et à leur étendue.
+
+
+
+### Qualité de représentation (cos2)
+La qualité de représentation est le cos2 (cosinus carré = carré des coordonnées). La somme du cos2 d’une variable sur toutes les composantes vaut 1 ; si deux composantes la captent parfaitement, son cos2 sur ces deux-là totalise 1 et elle se place sur le cercle.
+```{r}
+library(corrplot)
+corrplot(var$cos2, is.corr = FALSE)
+```
+**Résultat**: ici basin_area, basin_volume, boundary_area, boundary_perimeter boundary_sinuosity cos2 à 0.95 en Dim 1. > 0.8 entre dim1 et dim2.
+
+Un cos2 élevé signifie que la variable est bien représentée (et se place près du cercle) ; un cos2 faible signifie qu’elle est mal représentée (près du centre) — n’accordez pas trop d’importance à l’endroit où elle tombe. 
+```{r}
+fviz_pca_var(res_pca, col.var = "cos2",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"),
+             repel = TRUE)      # avoid text overlap
+```
+
+### Contributions des variables
+
+La contribution est la part (%) de la variance d’une composante qu’une variable explique. Les variables qui sont fortement corrélées à la PC1 et à la PC2 sont les plus importantes pour expliquer les données ; les variables qui ne sont corrélées à aucune composante contribuent peu et pourraient être écartées. Plus la contribution est grande, plus la variable façonne cette composante. La ligne pointillée rouge est la contribution moyenne attendue : si toutes les variables contribuaient également, chacune représenterait 1 / 10 = 10%. Une variable au-dessus de la ligne est un contributeur important à cette composante.
+```{r}
+fviz_contrib(res_pca, choice = "var", axes = 1, top = 10)
+fviz_contrib(res_pca, choice = "var", axes = 2, top = 10)
+fviz_contrib(res_pca, choice = "var", axes = 3, top = 10)
+
+fviz_pca_var(res_pca, col.var = "contrib",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"))
+```
+**Résultats**:
+en Dim1: boundary_perimeter, boundary_sinuosity, boundary_area, basin_area, basin_volume
+en Dim2: basin_sphericity, basin_packing, basin_flatness, basin elongation, basin_convexity, basin_height
+en Dim1xDim2: basin_volume, basin_area, boundary_sinuosity, boundary_perimeter, boundary_area > 12%
+
+## Description des dimensions
+Pour obtenir les variables les plus significativement associées à chaque composante (triées par la p-value de la corrélation)
+```{r}
+res.desc <- dimdesc(res_pca, axes = c(1, 2), proba = 0.05)
+
+# Variables most associated with dimension 1
+res.desc$Dim.1
+res.desc$Dim.2
+res.desc$Dim.3
+```
+
+
 

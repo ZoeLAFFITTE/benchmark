@@ -538,7 +538,7 @@ def read_tsv(path):
 
 def basin_selection(folder, available, tests, subjects, sides, n, seed):
     """
-    ### REVIEW DES BASSINS — SÉLECTION COMMUNE À TOUS LES UTILISATEURS
+    ### REVIEW DES BASSINS - SÉLECTION COMMUNE À TOUS LES UTILISATEURS
 
     Tirage déterministe de n bassins indépendants pour chaque triplet
     (test, sujet, hémisphère). Le tirage dépend uniquement de la graine et
@@ -558,8 +558,8 @@ def basin_selection(folder, available, tests, subjects, sides, n, seed):
 
     if not path.exists():
         # Chaque test/sujet/hémisphère constitue son propre groupe.
-        # Le classement par hash fournit un pseudo-tirage reproductible :
-        # même graine + même groupe = mêmes n bassins pour tous les utilisateurs.
+        # Pseudo-tirage reproductible :
+        # même seed + même groupe = mêmes n bassins pour tous les utilisateurs.
         groups = {}
         for test, subject, side, basin in available:
             groups.setdefault((test, subject, side), set()).add(str(basin))
@@ -587,7 +587,7 @@ def basin_selection(folder, available, tests, subjects, sides, n, seed):
             pass
 
     # Les filtres de la boîte de dialogue servent uniquement à afficher
-    # le sous-ensemble demandé ; ils ne modifient jamais le tirage commun.
+    # le sous-ensemble demandé, ils ne modifient jamais le tirage commun.
     selected = set(read_tsv(path))
     filtered = [
         key for key in sorted(selected)
@@ -804,7 +804,7 @@ class QCViewer(QMainWindow):
         top_layout.addWidget(self.mesh_folder_button)
 
         # =========================================================================
-        # ### REVIEW DES BASSINS — FONCTIONNALITÉ AJOUTÉE
+        # ### REVIEW DES BASSINS - FONCTIONNALITÉ AJOUTÉE
         # Accès direct à l'annotation des endpoints des bassins sélectionnés.
         # =========================================================================
         basin_button = QPushButton("Basin review…")
@@ -1686,7 +1686,7 @@ class QCViewer(QMainWindow):
                 self.mesh_index.setdefault(key, []).append(path)
 
     # =========================================================================
-    # ### REVIEW DES BASSINS — OUVERTURE ET CHARGEMENT
+    # ### REVIEW DES BASSINS - OUVERTURE ET CHARGEMENT
     # Les images sont filtrées avec le tirage commun (test, sujet, hémisphère).
     # Les annotations restent séparées par utilisateur dans endpoints_<user>.tsv.
     # =========================================================================
@@ -1714,6 +1714,7 @@ class QCViewer(QMainWindow):
             return
 
         self.folder, self.basin_out, self.tsv_path, self.tsv_rows = root, str(out), tsv, rows
+        self.basin_user = user
         self.basin_keys = {os.path.relpath(dialog.available[k], root): k for k in present}
         self.files = list(self.basin_keys)
         self.endpoints = {f: rows[k] for f, k in self.basin_keys.items() if k in rows}
@@ -1745,8 +1746,8 @@ class QCViewer(QMainWindow):
             self.qc_mode_combo.removeItem(index)
 
     # =========================================================================
-    # ### REVIEW DES BASSINS — ENREGISTREMENT DES ANNOTATIONS
-    # Chaque utilisateur conserve ses propres réponses d'endpoints ; seule la
+    # ### REVIEW DES BASSINS - ENREGISTREMENT DES ANNOTATIONS
+    # Chaque utilisateur conserve ses propres réponses d'endpoints, seule la
     # sélection des images à revoir est commune à tous les utilisateurs.
     # =========================================================================
     def annotate_endpoint(self, choice):
@@ -1761,8 +1762,8 @@ class QCViewer(QMainWindow):
             tmp = self.tsv_path.with_suffix(".tmp")
             with open(tmp, "w", newline="", encoding="utf-8") as stream:
                 writer = csv.writer(stream, delimiter="\t")
-                writer.writerow(TSV_COLUMNS)
-                writer.writerows(list(k) + [v] for k, v in rows.items())
+                writer.writerow(TSV_COLUMNS + ["userID"])
+                writer.writerows(list(k) + [v, self.basin_user] for k, v in rows.items())
             os.replace(tmp, self.tsv_path)
         except OSError as exc:
             QMessageBox.critical(self, "TSV non enregistré", str(exc))
